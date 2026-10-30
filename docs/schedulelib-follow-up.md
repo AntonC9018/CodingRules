@@ -160,7 +160,8 @@ policy or automatic API migration is introduced.
 
 Slice 05 implements the revised A5/Q12/Q17/Q18 count boundary as CR1000 manual
 findings on owned interface, virtual/abstract, delegate and abstract-class
-constructor declarations with four or more parameters, including cancellation.
+constructor declarations with four or more parameters, including cancellation (a trailing framework
+CancellationToken was later excluded from the count, 2026-10-25).
 The [contract parameter boundary](contract-parameters.md) records ownership and
 external exemptions, accepted static Finish/Edit fixtures, and the shared compiled
 positive/accepted cases checked by analyzer tests and the isolated package gate.
@@ -295,7 +296,8 @@ diagnostic coverage.
   examples, including an exception for local-function results. Distinguish tuple
   data from deconstruction syntax.
 - **Q12 — Four or more parameters.** More than three parameters is excessive;
-  count context parameters, including CancellationToken. The earlier proposed
+  count context parameters, including CancellationToken (later narrowed on
+  2026-10-25: a trailing framework CancellationToken is excluded from the count). The earlier proposed
   five-parameter trigger is rejected. This initial broad scope is refined by
   Q17–Q18 below: static functions may keep separate arguments; interface,
   virtual/abstract, delegate, and abstract-class constructor contracts require
@@ -532,8 +534,10 @@ by ForAlias(string). It exposes overloaded To(Specialization) / To(Alternative)
 methods with one effective input each. This is a deliberate receiver design,
 not an exemption whenever one parameter position differs.
 
-Every invocation after the first in a fluent chain starts on a new line, even
-when the entire chain fits on one line. CR0805 implements that boundary. The
+Every invocation after the first in a fluent chain starts on a new line, except
+that a chain of at most two calls on a line of at most 90 characters may stay
+compact (refined 2026-10-26 from the original every-invocation rule). CR0805
+implements that boundary. The
 first method may remain adjacent to its ordinary receiver; property/namespace
 qualification by itself is not a chain. Subsequent null-conditional calls move
 as an intact ?. boundary. Automatic fixes retain comments and decline edits

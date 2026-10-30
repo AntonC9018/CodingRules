@@ -21,6 +21,14 @@ Sentences removed from the "Coverage work to establish" and "Consumer agent guid
 - Slice 14: "Focused tests exercise export and sample discovery from the declared package layout; final nupkg verification remains deferred until the stable candidate after all tickets."
 - Follow-up implementation refinement (pending validation): "These changes await AWS builds/tests; the prior candidate's validation does not cover them."
 
+Sentences removed from `docs/spec.md` when it was restructured by rule family
+(original section names in parentheses):
+
+- (Reviewed computations, slice 07) "Final candidate package execution is deferred until all tickets."
+- (String concatenation implementation, slice 10) "The shared unit/consumer fixture and final package test are registered; package execution is deferred until the stable candidate after all tickets."
+- (Unchanged assignment implementation, slice 11) "Package execution remains reserved for the final stable candidate."
+- (Concrete class sealing implementation, slice 13) "Package regression execution is reserved for the final stable candidate after all tickets."
+
 ## Validated rollout result — 2026-10-25
 
 Original section "Validated rollout result — 2026-10-25". The paragraph on remaining manual findings (ref-like readers, `in` parameters, Debug.Assert and interpolated-string chain sites, the QuestPDF delegate) stays in the follow-up document.

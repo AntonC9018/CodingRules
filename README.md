@@ -151,6 +151,8 @@ assemblies. The code-fix test project uses `Anton.SourceGeneration.PackageTestin
 to pack `Anton.CodingRules` into a temporary feed, check `CR0001` in a fresh
 consumer, apply its packaged fix, and build the consumer. See the
 [dependency pass](docs/sdk-dependencies.md) and [WebUI dogfood run](docs/dogfood.md).
+Historical validation runs, test totals and package hashes are snapshots in
+[docs/evidence](docs/evidence/README.md), not current policy.
 
 CI tests every PR and main push. NuGet publishing runs only when a maintainer
 publishes a GitHub release, using the exact package retained by successful

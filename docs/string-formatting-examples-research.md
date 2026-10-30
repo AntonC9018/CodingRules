@@ -2,7 +2,8 @@
 
 Policy remains open. These are examples to judge, not a new diagnostic contract.
 ScheduleLib source is pinned to `4c26748e448fe7ccbdffc3f8f6c4b05ffddce144`;
-CR03 was inspected and probed from CodingRules `70ae752`.
+CR03 was inspected and probed with the reduced harness described in the
+[probe evidence](evidence/string-formatting-probe.md).
 
 Older owner-authored lines are identified by their original commit and date.
 Recent ownership alone does not establish human authorship. Agent provenance
@@ -123,12 +124,12 @@ properties or format the message earlier without checking its behavior.
 
 ## Probe boundaries and other cases
 
-The temporary console harness used SDK 10.0.112, Roslyn 4.10, C# 12, and the
-existing built StatementOperationAnalyzer. It compiled isolated shapes with
-real expressions and reduced surrounding types/signatures; E4 also included
-the actual ListStringBuilder implementation. These are CR03 observations, not
-a full ScheduleLib analysis, complete real-project overload proof, or tested
-refactorings. Other diagnostic families were not run.
+The reduced CR03 probe compiled isolated shapes with real expressions and reduced
+surrounding types/signatures (E4 used the actual ListStringBuilder implementation).
+These are CR03 observations, not a full ScheduleLib analysis, complete real-project
+overload proof, or tested refactorings; other diagnostic families were not run.
+Harness and toolchain details are in the
+[probe evidence](evidence/string-formatting-probe.md).
 
 - The same probe flags an interpolated raw single-line CSS-selector argument.
   Raw syntax alone does not make a literal multiline.

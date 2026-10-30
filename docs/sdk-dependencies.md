@@ -58,10 +58,11 @@ exception that kept the advisory warnings visible:
 dotnet test CodingRules.slnx -c Release -p:WarningsNotAsErrors=NU1902%3BNU1903
 ```
 
-All 885 tests passed: 41 analyzer and 844 code-fix tests, including packaged
-consumer checks. This is test-coverage evidence, not a successful default
-restore. Dependency repair belongs in the shared testing graph rather than
-adding a permanent audit exception to each consumer.
+The suite passed under that exception, including the packaged consumer checks
+(totals in the [validation evidence](evidence/formatting-validation-2026-10.md)).
+This is test-coverage evidence, not a successful default restore. Dependency
+repair belongs in the shared testing graph rather than adding a permanent audit
+exception to each consumer.
 
 Analyzer and code fix unit tests now create source with
 `TestCode.Create(...)`. `InterpolateDiagnostic` takes the analyzer's

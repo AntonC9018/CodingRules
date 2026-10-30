@@ -37,22 +37,20 @@ version updates, discovery and preservation behavior.
 No analyzer, RequiredStep annotations/generator, or downstream ScheduleLib
 changes are introduced. No policy question blocked this implementation.
 
-## Validation (2026-10-18)
+## Validation
 
-- Focused `AgentGuidanceExportTests`: **5 passed**. They stage the declared package
-  assets and invoke the real MSBuild target without packing/restoring a consumer.
-  Coverage includes normal build, missing destination, paths with spaces,
-  re-export, existing instructions and sample read-directive resolution.
-- Broad solution: **247 analyzer + 1,052 code-fix tests passed**, zero failures.
-  Focused and broad filters exclude Package, Packaged and Consumer names; the
-  broad run explicitly excludes PackageConsumptionTests as well. Both use
-  Release and `-p:WarningsNotAsErrors=NU1902%3BNU1903` for existing advisories.
-- `git diff --check` and Python syntax validation of the new deferred gate passed.
-- No pack or consumer gate ran. Final stable-package verification must run
-  `build/verify-agent-guidance-consumer.py` with the shared candidate archive.
-  The gate requires an existing package, isolates the sample feed/cache, checks
-  archived versus exported bytes and preserves unrelated instructions. It does
-  not prove any particular agent obeys the read directive. CI remains disabled.
+Test totals and commands are recorded in the
+[ticket validation evidence](../../evidence/ticket-validation-2026-10.md#ticket-14--validation-2026-10-18).
+`AgentGuidanceExportTests` stage the declared package assets and invoke the real
+MSBuild target without packing/restoring a consumer. Coverage includes normal
+build, missing destination, paths with spaces, re-export, existing instructions
+and sample read-directive resolution.
+
+No pack or consumer gate ran. Final stable-package verification must run
+`build/verify-agent-guidance-consumer.py` with the shared candidate archive.
+The gate requires an existing package, isolates the sample feed/cache, checks
+archived versus exported bytes and preserves unrelated instructions. It does
+not prove any particular agent obeys the read directive. CI remains disabled.
 
 ## Blocked by
 

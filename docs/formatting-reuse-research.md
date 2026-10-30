@@ -15,18 +15,7 @@ The target is [ScheduleLib #229], especially A1/A2/A3/A12, plus braces, statemen
 
 Public ScheduleLib branch `feat/registry-history-analysis` was read at **`4c26748e448fe7ccbdffc3f8f6c4b05ffddce144`**: [.editorconfig][schedule-config], [cleanup profile][schedule-profile], [wrapper][schedule-wrapper], [formatting documentation][schedule-doc], [accepted initializer examples][schedule-review]. No local ScheduleLib checkout or private configuration was inspected.
 
-Source inspections use these snapshots, which are development snapshots unless a release is explicitly named:
-
-| Project | Source snapshot | Downloaded NuGet version |
-|---|---|---|
-| Roslyn | `036431aef582b93345a8f54b7a452926d2abd459` | SDK formatter tested with .NET SDK **10.0.112** |
-| Roslynator | `167f43468118e620c1a4637d83d227d0d638444d` | `Roslynator.Formatting.Analyzers` and `Roslynator.Analyzers` **5.0.1** |
-| StyleCop | current `ea51bca2a9e8fa42a61920e3980398a0e3d87f82`; release `aeb5e0951d9449fe67d0da726691f70caba3bab2` | stable **1.1.118**, prerelease **1.3.79-beta** |
-| Meziantou | `decb1e62ae7205db62d8b6225220e108d05f52d4` | `Meziantou.Analyzer` **3.0.303**, same repository commit in nuspec |
-| CSharpier | source inspected at `f0d3353eaa6b2cc185de1728c2c275675ca23f1a` | `CSharpier` / `CSharpier.Core` **1.3.0**, nuspec commit `c3fe3f22a4f091eaf759e0b5aa8f3b9d3565e51b` |
-| SourceGenerators SDK | `a0fbc38df472cdbebf694c3aff2c7c7562d0de40` | `Anton.SourceGeneration.Sdk` **1.1.0**, same repository commit in nuspec |
-
-Versions and layouts were checked through the [NuGet flat-container API][nuget-api] and actual `.nupkg` archives, not inferred from repository defaults. Later versions may change these findings.
+The inspected upstream source commits and downloaded package versions (Roslyn SDK formatter 10.0.112, Roslynator 5.0.1, StyleCop 1.1.118 and 1.3.79-beta, Meziantou 3.0.303, CSharpier 1.3.0, SourceGenerators SDK 1.1.0) are listed in the [research evidence](evidence/formatting-reuse-research-checks.md#source-snapshots), which also holds the disposable experiments behind the conclusions below. Versions and layouts were checked through the [NuGet flat-container API][nuget-api] and actual `.nupkg` archives, not inferred from repository defaults. Later versions may change these findings.
 
 ## What the built-in stack actually covers
 
@@ -98,13 +87,12 @@ CleanupCode is a separately installed external tool, not a Roslyn analyzer assem
 
 ## Practical checks performed
 
-Disposable `/tmp` fixtures only; source checkouts were not modified:
+Disposable `/tmp` fixtures only; source checkouts were not modified. The commands and observed outputs are in the [research evidence](evidence/formatting-reuse-research-checks.md#practical-checks-performed). Conclusions drawn from them:
 
-1. Downloaded/extracted all package versions listed above and inspected nuspecs, licenses, analyzer host directories, helper DLLs and code-fix DLLs.
-2. Created a small `net10.0`, C# 12 project referencing the actual Roslynator formatting package. Enabled RCS0042/RCS0027/RCS0053 and `roslynator_binary_operator_new_line=before`; ran `dotnet format analyzers --diagnostics RCS0042 RCS0027 RCS0053 --no-restore`. It compacted `get; init;`, moved trailing `&&` (and `+`) to continuation starts, and preserved both sole-`new()` placements. This proves CLI discovery of these packaged fixes on that SDK, **not Visual Studio/Rider or Roslyn 4.10 compatibility**.
-3. Ran `dotnet format style --diagnostics IDE0022 --no-restore` with `when_on_single_line:warning`. It converted `SimpleBlock` to `=> 3` and left existing multiline arrow expressions unchanged, confirming the source-level A12 gap.
-4. Added Roslynator common package, enabled RCS1016 with both multiline options above, and ran `dotnet format analyzers --diagnostics RCS1016 --no-restore`. Both multiline arrows became return-bearing blocks; an existing simple arrow stayed intact.
-5. Ran actual CSharpier 1.3.0 tool against multi-member initializers and a long arrow expression. It compacted the initializer and kept the multiline arrow, demonstrating policy mismatch rather than an untested assumption.
+- The packaged Roslynator RCS0042/RCS0027/RCS0053 fixes are discoverable through `dotnet format analyzers` on the tested SDK (compacting `get; init;`, moving trailing `&&` and `+` to continuation starts) while both sole-`new()` placements survive. This proves CLI discovery on that SDK, **not Visual Studio/Rider or Roslyn 4.10 compatibility**.
+- IDE0022 with `when_on_single_line` converts a simple block to an arrow but leaves existing multiline arrow expressions unchanged, confirming the source-level A12 gap.
+- Roslynator common-package RCS1016 with both multiline options converts multiline arrows to return-bearing blocks and leaves an existing simple arrow intact.
+- The actual CSharpier 1.3.0 tool compacts the multi-member initializer and keeps the multiline arrow, a policy mismatch rather than an untested assumption.
 
 No JetBrains fixture run, IDE light-bulb run, Fix All stress test, packaged Anton integration or minimum-host run was performed. Source-level fix availability is not a claim that every consumer host discovers it.
 
@@ -139,6 +127,17 @@ Ranked next steps:
 2. **Prototype bundling selected Roslynator package functionality in Anton**, if Apache binary redistribution is acceptable: formatting RCS0042/RCS0027/RCS0033 and common RCS1016 provide the strongest demonstrated diagnostic+fix reuse. Enable only chosen IDs. Assess the cost of the common package for A12 against a small custom rule. Preserve existing CR initializer/chaining exceptions. This is an integration experiment, not authorization to vendor Apache source.
 3. **For an MIT-source-only path**, reuse standard built-ins and selectively port MA0007 or the exact MIT StyleCop beta code only where needed. Keep a small Anton remainder for sole-new argument adjacency, compact-property enforcement, Boolean-only line placement and multiline-arrow reversal if no approved upstream binary is used. Roslyn's MIT conversion code can inform fixes, but its internal helper dependency graph is not a drop-in public API; prefer public SyntaxFactory/Document/Formatter APIs.
 4. Before implementation, verify the packed Anton artifact in a clean consumer, both build diagnostics and `dotnet format analyzers`, actual IDE code actions/Fix All, Roslyn 4.10 hosting and modern hosting. Test formatter/fixer idempotence and attribution contents. Do not declare #229 complete from setting names or package installation alone.
+
+### Outcome of the recommendations
+
+These steps were proposals until the maintainer chose. As recorded in the
+[follow-up discussion](schedulelib-follow-up.md) (Q6) and [packaged formatting](formatting.md):
+
+- **Adopted:** step 2's bundling of selected Roslynator binaries. Apache-2.0 redistribution was approved; Roslynator.Analyzers and Roslynator.Formatting.Analyzers 5.0.1 ship unmodified with license, NOTICE and provenance. Of the upstream diagnostics only RCS0042 and RCS1016 are enabled. The unsafe common RCS1016 fixer assembly is omitted in favor of an independent CodingRules RCS1016 fixer.
+- **Not enabled:** RCS0027 and RCS0055 stay disabled; CR0800 supplies the Boolean-only operator placement instead.
+- **Implemented as the Anton remainder:** the gaps named in step 3 became CR0800 (Boolean operator placement), CR0801 (initializer members) and CR0802 (sole constructor argument adjacency). No upstream source was copied for these; Meziantou MA0053 source was adapted separately for CR1400 sealing review.
+- **Verification (step 4):** the clean-consumer package gate described in [packaged formatting](formatting.md#delivery-licenses-and-verification) covers build diagnostics, `dotnet format analyzers`, exact output and a second pass. No IDE GUI session was tested.
+- Step 1 (retain CleanupCode and standard formatting) has no recorded decision beyond the formatter and CLI configuration in [packaged formatting](formatting.md).
 
 [ScheduleLib #229]: https://github.com/AntonC9018/ScheduleLib/issues/229
 [schedule-config]: https://github.com/AntonC9018/ScheduleLib/blob/4c26748e448fe7ccbdffc3f8f6c4b05ffddce144/.editorconfig

@@ -5,9 +5,9 @@ are fixed and the required focused and broad checks passed. No additional
 implementation changes or maintainer decisions were needed in this completion
 pass. Package validation remains deferred until all tickets are complete.
 
-Verified source: `0f5c2da82faf31cec8f0e47972ecc292a59b89e3` on
-`feat/schedulelib-follow-up`, using .NET SDK 10.0.112. The preceding CRLF fixture
-anchor fix remains covered by the LF/CRLF compound-condition analyzer tests.
+The CRLF fixture anchor fix remains covered by the LF/CRLF compound-condition
+analyzer tests. The verified source commit and SDK are in the
+[evidence](../../evidence/ticket-validation-2026-10.md).
 
 ## Accepted fixes and regression evidence
 
@@ -29,34 +29,9 @@ anchor fix remains covered by the LF/CRLF compound-condition analyzer tests.
 
 ## Commands and results
 
-These commands ran sequentially, with builds enabled so the checks used the
-current source:
-
-```sh
-dotnet test AnalyzerTests/CodingRules.Analyzers.Tests.csproj -c Release \
-  -p:WarningsNotAsErrors=NU1902%3BNU1903 \
-  --filter 'FullyQualifiedName~ContractParameterAnalyzerTests|FullyQualifiedName~OverloadConfigurationAnalyzerTests' \
-  --logger 'trx;LogFileName=cycle3-analyzers.trx' \
-  --results-directory /tmp/codingrules-cycle3-verification
-# Passed: 38 CR1000 + 57 CR1001 tests; 0 failed or skipped.
-
-dotnet test CodingRules.slnx -c Release \
-  -p:WarningsNotAsErrors=NU1902%3BNU1903 \
-  --filter 'FullyQualifiedName~ReviewedCompound' \
-  --logger 'trx;LogFilePrefix=cycle3-compound' \
-  --results-directory /tmp/codingrules-cycle3-verification
-# Passed: 4 analyzer + 30 code-fix/runtime tests; 0 failed or skipped.
-
-dotnet test CodingRules.slnx -c Release \
-  -p:WarningsNotAsErrors=NU1902%3BNU1903 \
-  --filter 'FullyQualifiedName!~PackageConsumptionTests' \
-  --logger 'trx;LogFilePrefix=cycle3-broad' \
-  --results-directory /tmp/codingrules-cycle3-verification
-# Passed: 163 analyzer + 946 code-fix tests (1,109 total); 0 failed or skipped.
-
-git diff --check
-# Passed.
-```
+The focused CR1000/CR1001 and compound-guard runs, the broad non-package run and
+`git diff --check` all passed; commands, totals and the verified source commit are
+in the [ticket validation evidence](../../evidence/ticket-validation-2026-10.md#review-cycle-3-verification--2026-10-18-tickets-05-06-08).
 
 The existing NU1902/NU1903 advisories for transitive
 `System.Security.Cryptography.Pkcs` 9.0.6 remained visible under the documented

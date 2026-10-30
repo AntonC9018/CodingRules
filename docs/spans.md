@@ -119,4 +119,4 @@ Tests compile saved fixes against real framework references and language options
 compare Unicode/culture/null/evaluation behavior, check all old families and Fix
 All, and measure a warmed padded-string helper outside assertions. The bounded
 allocation result is for the selected Trim, with no universal receiver-allocation
-or throughput claim. Package/reference results are recorded in dogfood notes.
+or throughput claim. Package/reference results are recorded in the [dogfood evidence](evidence/dogfood-findjobhelper.md).

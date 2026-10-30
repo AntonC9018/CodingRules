@@ -43,13 +43,6 @@ not executed during ticket development. CI remains disabled.
 
 ## Validation
 
-Focused: 36 passed. Broad: 197 analyzer tests and 1,052 code-fix tests passed,
-with zero failures. `%3B` transports the existing NU1902/NU1903 warning overrides
-through MSBuild's property parser. All Package/Packaged/Consumer-named tests are
-excluded. The new Python gate passed a syntax-only parse; no pack or consumer
-gate was executed.
-
-```sh
-dotnet test AnalyzerTests/CodingRules.Analyzers.Tests.csproj -c Release -p:WarningsNotAsErrors=NU1902%3BNU1903 --filter 'FullyQualifiedName~RepeatedFormattingAnalyzerTests&FullyQualifiedName!~Package&FullyQualifiedName!~Packaged&FullyQualifiedName!~Consumer'
-dotnet test CodingRules.slnx -c Release -p:WarningsNotAsErrors=NU1902%3BNU1903 --filter 'FullyQualifiedName!~PackageConsumptionTests&FullyQualifiedName!~Package&FullyQualifiedName!~Packaged&FullyQualifiedName!~Consumer'
-```
+Test totals and commands are recorded in the
+[ticket validation evidence](../../evidence/ticket-validation-2026-10.md#ticket-12--validation). Package, Packaged and
+Consumer-named tests were excluded; no pack or consumer gate was executed.

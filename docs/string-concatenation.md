@@ -104,14 +104,8 @@ policy, ticket 10 runs only focused and broad non-consumer tests; no package
 build or consumer gate is run here. Packaged execution and downstream adoption
 are therefore still pending and are not claimed by these unit results.
 
-Local validation on 2026-10-18 passed 42 focused tests, followed sequentially
-by 161 analyzer and 990 code-fix tests in the broad check (1,151 total):
-
-```sh
-dotnet test CodeFixTests/CodingRules.CodeFixes.Tests.csproj -c Release '-p:WarningsNotAsErrors=NU1902%3BNU1903' --filter 'FullyQualifiedName~CodingRules.StringConcatenationTests&FullyQualifiedName!~PackageConsumptionTests&FullyQualifiedName!~Packaged&FullyQualifiedName!~Consumer' --logger 'console;verbosity=minimal'
-dotnet test CodingRules.slnx -c Release '-p:WarningsNotAsErrors=NU1902%3BNU1903' --filter 'FullyQualifiedName!~PackageConsumptionTests&FullyQualifiedName!~Packaged&FullyQualifiedName!~Consumer' --logger 'console;verbosity=minimal'
-```
-
-Both filters explicitly exclude PackageConsumptionTests and every name
-containing Packaged or Consumer. The existing transitive NU1902/NU1903 audit
-warnings use the command-scoped override specified by the repository policy.
+Local validation commands and totals for this slice are in the
+[ticket validation evidence](evidence/ticket-validation-2026-10.md#ticket-10--string-concatenation-local-validation).
+The runs excluded PackageConsumptionTests and every test name containing Packaged
+or Consumer. The existing transitive NU1902/NU1903 audit warnings use the
+command-scoped override specified by the repository policy.

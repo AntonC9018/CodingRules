@@ -417,11 +417,11 @@ assignments, Boolean method/constructor arguments, ternary tests, while/for/do
 tests, catch filters, switch when guards, and Boolean field/property initializers.
 Nested function hosts are independent. Generated code is excluded.
 
-`CR0206` reports an `if` condition that embeds a multiline lambda, including a
-LINQ predicate in one arm of a short-circuit condition. Extract a named predicate
-or decision while preserving when it runs. Wrapping a call with a single-line
-lambda, or using a multiline string literal within a lambda, does not trigger
-this rule. The diagnostic has no automatic fix.
+`CR0206` reports an `if` condition that embeds a multiline delegate lambda, including
+a LINQ predicate in one arm of a short-circuit condition. Expression-tree lambdas
+are exempt. Extract a named predicate or decision while preserving when it runs.
+Wrapping a call with a single-line lambda, or using a multiline string literal
+within a lambda, does not trigger this rule. The diagnostic has no automatic fix.
 
 Two actions share short-circuit evaluation and reached-leaf lowering: extract a
 linear local function first, or expand into guards/statements. A private static

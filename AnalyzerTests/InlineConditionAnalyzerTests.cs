@@ -13,11 +13,13 @@ public sealed class InlineConditionAnalyzerTests
     [InlineData("values.Any(x => x > 0)\n    || values.Skip(1).Any(x => x < 0)")]
     [InlineData("values.Any(x => x.ToString() == \"\"\"\n123\n\"\"\")")]
     [InlineData("values.Any(IsPositive)")]
+    [InlineData("query.Any(x => x > 0\n    && x < 10)")]
+    [InlineData("{|CR0206:query.Any(x => x > 0\n    && x < 10) || values.Any(x => x < 0\n    && x > -10)|}")]
     public async Task ReportsMultilineLambdasInIfConditions(string expression)
     {
         var test = new CSharpAnalyzerTest<InlineConditionAnalyzer, DefaultVerifier>
         {
-            TestCode = "using System.Linq; class C { static bool IsPositive(int x) => x > 0; void M(int[] values) { if ("
+            TestCode = "using System.Linq; class C { static bool IsPositive(int x) => x > 0; void M(int[] values, IQueryable<int> query) { if ("
                 + expression + ") { } } }",
         };
         await test.RunAsync();

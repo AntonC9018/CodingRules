@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace CodingRules;
@@ -18,21 +19,43 @@ public sealed class InlineConditionAnalyzer : DiagnosticAnalyzer
         "Separate condition operations", "Separate the operations in this condition");
     public static readonly DiagnosticDescriptor AlternativesRule = CreateRule(DiagnosticIds.RepeatedConditionAlternatives,
         "Linearize repeated alternatives", "Move repeated alternatives into linear logic");
+    public static readonly DiagnosticDescriptor MultilineLambdaRule = CreateRule(DiagnosticIds.MultilineIfLambda,
+        "Name multiline lambdas in if conditions", "Move the multiline lambda out of this if condition");
 
     internal static readonly ImmutableArray<DiagnosticDescriptor> Priority =
         ImmutableArray.Create(MixedRule, OperationsRule, AlternativesRule, ExcessRule, IndependentRule);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => Priority;
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => Priority.Add(MultilineLambdaRule);
 
     public override void Initialize(AnalysisContext context)
     {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.RegisterSyntaxNodeAction(AnalyzeMultilineLambda, SyntaxKind.IfStatement);
         context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.IfStatement, SyntaxKind.EqualsValueClause,
             SyntaxKind.ReturnStatement, SyntaxKind.ArrowExpressionClause, SyntaxKind.SimpleLambdaExpression,
             SyntaxKind.ParenthesizedLambdaExpression, SyntaxKind.SimpleAssignmentExpression, SyntaxKind.Argument,
             SyntaxKind.ConditionalExpression, SyntaxKind.WhileStatement, SyntaxKind.ForStatement,
             SyntaxKind.DoStatement, SyntaxKind.CatchFilterClause, SyntaxKind.WhenClause);
+    }
+
+    private static void AnalyzeMultilineLambda(SyntaxNodeAnalysisContext context)
+    {
+        var condition = ((IfStatementSyntax)context.Node).Condition;
+        if (condition.ContainsDiagnostics)
+        {
+            return;
+        }
+
+        foreach (var lambda in ConditionFacts.EvaluationNodes(condition).OfType<LambdaExpressionSyntax>())
+        {
+            if (lambda.DescendantTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)
+                && lambda.Span.Contains(trivia.Span)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(MultilineLambdaRule, condition.GetLocation()));
+                return;
+            }
+        }
     }
 
     private static void Analyze(SyntaxNodeAnalysisContext context)

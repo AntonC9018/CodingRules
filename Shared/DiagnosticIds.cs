@@ -3,6 +3,7 @@ namespace CodingRules;
 public static class DiagnosticIds
 {
     public const string ElseAfterExit = "CR0205";
+    public const string MultilineIfLambda = "CR0206";
 
     public const string ExplicitReturnDecision = "CR0001";
     public const string NestedTernaryReturn = "CR0003";

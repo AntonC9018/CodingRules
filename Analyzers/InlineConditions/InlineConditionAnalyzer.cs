@@ -49,13 +49,20 @@ public sealed class InlineConditionAnalyzer : DiagnosticAnalyzer
 
         foreach (var lambda in ConditionFacts.EvaluationNodes(condition).OfType<LambdaExpressionSyntax>())
         {
-            if (lambda.DescendantTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)
-                    && lambda.Span.Contains(trivia.Span))
-                && !ExpressionTrees.Contains(lambda, context.SemanticModel, context.CancellationToken))
+            var spansMultipleLines = lambda.DescendantTrivia().Any(trivia =>
+                trivia.IsKind(SyntaxKind.EndOfLineTrivia) && lambda.Span.Contains(trivia.Span));
+            if (!spansMultipleLines)
             {
-                context.ReportDiagnostic(Diagnostic.Create(MultilineLambdaRule, condition.GetLocation()));
-                return;
+                continue;
             }
+
+            if (ExpressionTrees.Contains(lambda, context.SemanticModel, context.CancellationToken))
+            {
+                continue;
+            }
+
+            context.ReportDiagnostic(Diagnostic.Create(MultilineLambdaRule, condition.GetLocation()));
+            return;
         }
     }
 

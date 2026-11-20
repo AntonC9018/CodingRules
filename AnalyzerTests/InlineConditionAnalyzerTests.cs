@@ -15,7 +15,7 @@ public sealed class InlineConditionAnalyzerTests
     [InlineData("values.Any(IsPositive)")]
     [InlineData("query.Any(x => x > 0\n    && x < 10)")]
     [InlineData("{|CR0206:query.Any(x => x > 0\n    && x < 10) || values.Any(x => x < 0\n    && x > -10)|}")]
-    public async Task ReportsMultilineLambdasInIfConditions(string expression)
+    public async Task DistinguishesMultilineDelegatesFromAcceptedIfConditions(string expression)
     {
         var test = new CSharpAnalyzerTest<InlineConditionAnalyzer, DefaultVerifier>
         {

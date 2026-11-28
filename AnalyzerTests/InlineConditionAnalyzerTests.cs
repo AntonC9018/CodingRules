@@ -8,6 +8,24 @@ namespace CodingRules;
 public sealed class InlineConditionAnalyzerTests
 {
     [Theory]
+    [InlineData("{|CR0206:values.Any(x =>\n{\n    return x > 0;\n}) || values.Skip(1).Any(x => x < 0)|}")]
+    [InlineData("{|CR0206:values.Any(x => x > 0\n    && x < 10)|}")]
+    [InlineData("values.Any(x => x > 0)\n    || values.Skip(1).Any(x => x < 0)")]
+    [InlineData("values.Any(x => x.ToString() == \"\"\"\n123\n\"\"\")")]
+    [InlineData("values.Any(IsPositive)")]
+    [InlineData("query.Any(x => x > 0\n    && x < 10)")]
+    [InlineData("{|CR0206:query.Any(x => x > 0\n    && x < 10) || values.Any(x => x < 0\n    && x > -10)|}")]
+    public async Task DistinguishesMultilineDelegatesFromAcceptedIfConditions(string expression)
+    {
+        var test = new CSharpAnalyzerTest<InlineConditionAnalyzer, DefaultVerifier>
+        {
+            TestCode = "using System.Linq; class C { static bool IsPositive(int x) => x > 0; void M(int[] values, IQueryable<int> query) { if ("
+                + expression + ") { } } }",
+        };
+        await test.RunAsync();
+    }
+
+    [Theory]
     [InlineData("(a > 0 && b > 0) || (ready && text.Length > 0)", "CR0200")]
     [InlineData("a > 0 && b > 0 && ready && text.Length > 0", "CR0201")]
     [InlineData("a > 0 || text.EndsWith(\"x\")", "CR0202")]

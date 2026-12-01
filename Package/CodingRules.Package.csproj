@@ -1,7 +1,7 @@
 <Project Sdk="Anton.SourceGeneration.Sdk/1.1.0">
   <PropertyGroup>
     <PackageId>Anton.CodingRules</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Description>C# coding rules with Roslyn diagnostics and code fixes.</Description>
     <Authors>Anton C.</Authors>
     <PackageLicenseExpression>MIT AND Apache-2.0</PackageLicenseExpression>

@@ -15,8 +15,8 @@ public sealed class UnchangedAssignmentTests
     public async Task SharedA13FixturePreservesReflectionAccessorsAndAcceptedSetterEffects()
     {
         var test = UnchangedAssignments()
-            .WithSource(Read("UnchangedAssignment", "Consumer.cs"))
-            .WithEditorConfig(Read("UnchangedAssignment", ".editorconfig"))
+            .WithSource(ConsumerFixture.Read("UnchangedAssignment", "Consumer.cs"))
+            .WithEditorConfig(ConsumerFixture.Read("UnchangedAssignment", ".editorconfig"))
             .ExpectOutput("null|reflected|old|old|old|2|1|2|property|getter|setter|4|2|1");
 
         test = Enumerable.Range(0, 6).Aggregate(
@@ -30,7 +30,7 @@ public sealed class UnchangedAssignmentTests
             .ExpectSameOutput()
             .RunAsync();
 
-        Assert.Equal(Read("Expected", "UnchangedAssignment.Fixed.cs.txt"), outcome.Text);
+        Assert.Equal(ConsumerFixture.Read("Expected", "UnchangedAssignment.Fixed.cs.txt"), outcome.Text);
     }
 
     [Theory]
@@ -652,8 +652,6 @@ public sealed class UnchangedAssignmentTests
             .Where(argument => argument.IsImplicit && argument.Parameter?.Name == "line")
             .ToArray();
     }
-
-    private static string Read(string directory, string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, directory, name));
 
     private static async Task<string[]> Comments(Document document)
     {

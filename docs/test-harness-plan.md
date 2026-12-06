@@ -1,143 +1,170 @@
 # Test harness plan
 
-Status: validated with changes (2026-12-06). Covers clusters 1 and 2 of the
-test-suite review: one shared harness instead of seven per-feature fixtures and
-~20 private helpers, and a shared analyzer-policy base class.
+Replace the seven `*TestFixture.cs` files and ~20 private test helpers with the
+`Anton.SourceGeneration.RoslynTesting` builders, extended upstream. Validated by a review agent
+on 2026-12-06; technical notes are in the appendix.
 
-## Decision
+## What tests will look like
 
-Extend the existing `Anton.SourceGeneration.RoslynTesting` builders
-(`AnalyzerTestBuilder`, `CodeFixTestBuilder`, `TestCode`, `InterpolateDiagnostic`)
-in the SourceGenerators repository instead of writing a parallel harness here.
-They wrap Microsoft.CodeAnalysis.Testing 1.1.4, which already provides project
-state (`TestState`), action selection (`CodeFixEquivalenceKey`), Fix All
-verification in document/project/solution scope, exact iteration counts, a
-reparse check of the fixed tree, multi-project state and compiler-error checks.
+### Presets (CodingRules, `TestSupport/Fixes.cs`)
 
-Both builder paths create projects through Microsoft testing's own project
-creation. Nothing builds a separate `AdhocWorkspace`, so the pinned and the
-outcome path cannot drift apart.
+```csharp
+internal static class Fixes
+{
+    public static CodeFixTestBuilder<PipelineAnalyzer, PipelineCodeFixProvider, DefaultVerifier> Pipelines()
+        => CodeFixTestBuilder.For<PipelineAnalyzer, PipelineCodeFixProvider, DefaultVerifier>()
+            .InProject(Projects.Preview);
 
-General-purpose additions go upstream. CodingRules keeps only its presets,
-consumer-fixture helpers and the analyzer-policy base class.
+    public static CodeFixTestBuilder<InlineConditionAnalyzer, InlineConditionCodeFixProvider, DefaultVerifier> InlineConditions()
+        => CodeFixTestBuilder.For<InlineConditionAnalyzer, InlineConditionCodeFixProvider, DefaultVerifier>()
+            .InProject(Projects.CSharp12);
+}
 
-## Upstream additions (RoslynTesting 1.1.0)
+internal static class Projects
+{
+    // Nullable on, offline references from the running .NET, loadable for runtime checks.
+    public static readonly RoslynTestProject Preview = RoslynTestProject.RunningPlatform
+        .WithLanguageVersion(LanguageVersion.Preview)
+        .WithNullable(NullableContextOptions.Enable);
 
-Repository: `~/temp/SourceGenerators`, branch `feature/roslyntesting-projects-outcomes`.
-Upstream builds with C# 12 (`build/sdk.props`).
+    public static readonly RoslynTestProject CSharp12 = Preview.WithLanguageVersion(LanguageVersion.CSharp12);
+}
+```
 
-1. `RoslynTestProject`: immutable, reusable project configuration, applied by a
-   private `CSharpCodeFixTest` / `CSharpAnalyzerTest` subclass inside each builder.
-   - Parse and compilation options through the protected `CreateParseOptions()` /
-     `CreateCompilationOptions()` overrides: `WithLanguageVersion`, `WithNullable`,
-     `WithDocumentationMode`, `WithSeverity`. Every option is explicit, because
-     Microsoft defaults (C# 12, documentation `Diagnose`, nullable off) differ from
-     the current fixtures (Preview or C# 12, `Parse`, nullable on).
-   - `WithEditorConfig`, `WithGlobalOption` through `TestState.AnalyzerConfigFiles`.
-   - `WithReference(Type | MetadataReference)` through `TestState.AdditionalReferences`.
-   - `WithReferenceSet(RoslynReferenceSet)`: `MicrosoftDefault` (current behaviour,
-     downloads `Microsoft.NETCore.App.Ref` 8.0) or `RunningPlatform`
-     (`new ReferenceAssemblies("net10.0")` resolving no packages, plus the host's
-     trusted platform assemblies as additional references: offline, and loadable for
-     runtime checks). Verified offline in the validation probe.
-2. Builder configuration, on both builders: `InProject(RoslynTestProject)`,
-   `WithAdditionalSource(path, text)`, `WithAdditionalAnalyzers(params DiagnosticAnalyzer[])`
-   (via `GetDiagnosticAnalyzers()`), `ExpectDiagnostics(IEnumerable<DiagnosticResult>)`
-   for the source state.
-   Code fix builder only: `WithEquivalenceKey(string)`, `WithIterations(int)`,
-   `ExpectFixedDiagnostics(...)`. The builder sets `MarkupMode.Allow` on the fixed and
-   batch states, so diagnostics marked in fixed code are verified, not ignored.
-3. Pinned path (`RunAsync`, existing). It keeps Microsoft testing's implicit checks
-   (compiler errors, Fix All scopes, iteration count, reparse). These are part of
-   pinning an exact result and are documented as such; the outcome path asserts
-   nothing implicitly. New: `ExpectSameOutput(entryPoint = "C.Run")`, which requires
-   `RunningPlatform`, compiles source and fixed text, invokes the static
-   string-returning entry point in a collectible load context and compares.
-4. Outcome path (`ApplyAsync`, new) for tests that check properties instead of
-   pinning the fixed text. A `CSharpCodeFixTest` subclass overrides `RunImplAsync`:
-   it processes markup, calls the protected `CreateProjectAsync` and
-   `VerifyDiagnosticsAsync` (same matching and messages as the pinned path), selects
-   the diagnostic (`FixingDiagnostic(int index)` or `FixingDiagnostic(string id)`,
-   default the first) and the action (`WithEquivalenceKey`, or the only action),
-   applies it and returns a `CodeFixOutcome`.
-   - `CodeFixOutcome`: `Original`, `Fixed` (saved: reparsed from text),
-     `CompilerErrors` (errors plus nullable `CS86xx` warnings, matching today's
-     `Compiles`), `RemainingDiagnostics`, `RunAsync(Document)`, and
-     `ThenApplyAsync(key, id)` to continue fixing from `Fixed` without markers.
-   - `WithIterations(n)` also applies to `ApplyAsync`: keep applying until no
-     fixable diagnostic remains, failing after `n` passes.
-   - Declared expectations, checked inside `ApplyAsync`: `ExpectCompiles()`,
-     `ExpectNoRemainingDiagnostics()`, `ExpectSameOutput()`.
-   - `ApplyEachActionAsync()`: one outcome per offered action.
-   - Accepts `TestCode` markers and Microsoft markup strings (`{|CR0300:text|}`) so
-     `[InlineData]` rows can carry expectations.
-5. Tests: new `source/SourceGeneration.RoslynTesting.Tests` (added to
-   `SourceGenerators.slnx`) with a probe analyzer/fix covering every addition.
-   `tests/SdkConsumer/RoslynTesting` probe gets one `ApplyAsync` test and its pinned
-   version is bumped; `build/test-sdk-consumer.sh` stops hardcoding 1.0.1.
-   README and `docs/testing-dependencies.md` updated. ADR in `docs/adr`: the outcome
-   path reuses Microsoft testing's project creation.
-6. Version 1.1.0 (additive). Same upstream PR: SDK 1.1.2 with default
-   `AntonRoslynTestingVersion` 1.1.0.
+### A fix keeps runtime behaviour
 
-## Local feed
+Before (`PipelineRuntimeTests`):
 
-- First, without the local feed: move CodingRules to the published SDK 1.1.1
-  (RoslynTesting 1.0.1, patched `System.Security.Cryptography.Pkcs`) and delete the
-  two manual Pkcs references. Build green, no test changes.
-- Extend `build/prepare-local-sdk.sh` with a helper-only mode and a version
-  argument: pack only RoslynTesting as `1.1.0-local.N` (`-p:Version=`) into
-  `artifacts/local-feed`, and clear its cached copy. Repacking the SDK as 1.1.1 would
-  collide with the published 1.1.1.
-- CodingRules sets `AntonRoslynTestingVersion` in `Directory.Build.props`.
-  Bump `N` on every repack; restores currently use both `~/.nuget/packages` and
-  `artifacts/nuget-packages`, so a stale version could come from either cache.
+```csharp
+var document = PipelineTestFixture.Document(source);
+var before = await StatementOperationTestFixture.Run(document);
+for (var pass = 0; pass < 3 && (await PipelineTestFixture.Diagnostics(document)).Length != 0; pass++)
+    document = await PipelineTestFixture.Fix(document, key);
+Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+Assert.Equal(before, await StatementOperationTestFixture.Run(document));
+```
 
-## CodingRules side
+After:
 
-- `TestSupport/` (linked into both test projects): `Projects` presets (each with
-  its language version, nullable on, documentation `Parse`, `RunningPlatform`;
-  `NamedArguments` adds the attribute reference), named analyzer sets replacing the
-  `all:` / `includeReturns:` flags, `ConsumerFixture.Read(folder, file)`,
-  `FindingMarkers.Read(source, id)` (turns `// CRxxxx: text` comments in packaged
-  consumer fixtures into `DiagnosticResult`s).
-- `AnalyzerPolicyTests<TAnalyzer>`: abstract base class holding only what
-  Microsoft testing does not already check on every test (it already checks the
-  `<auto-generated>` header and file-level `#pragma`): `.g.cs` paths,
-  `[GeneratedCode]`, scoped pragma / `SuppressMessage` without hiding neighbours, and
-  severity configuration. Each analyzer test class inherits it and supplies the rule
-  and a finding template.
-- Remove: the seven `*TestFixture.cs` files, per-class `References` / `Analyze` /
-  `Text` / `Fixture` helpers, hand-written Fix All diagnostic providers, convergence
-  loops and multi-project solution builders.
+```csharp
+await Fixes.Pipelines()
+    .WithSource(source)                 // {|CR0400:…|} markers check id and span
+    .WithEquivalenceKey(key)
+    .WithIterations(3)
+    .ExpectNoRemainingDiagnostics()
+    .ExpectSameOutput()                 // runs C.Run() before and after
+    .ApplyAsync();
+```
 
-## Order
+### Inspecting the result instead of asserting it
 
-1. CodingRules on published SDK 1.1.1.
-2. Upstream implementation, tests, README, ADR; pack `1.1.0-local.1`.
-3. CodingRules on the local RoslynTesting; build green with no test changes.
-4. Pilot, then show the user the resulting code before continuing:
-   - outcome path: the Pipeline family (6 files + fixture);
-   - pinned path: one StatementOperation or InlineCondition test with an
-     `Expected/*.Fixed.cs.txt`, and one consumer fixture through `FindingMarkers`;
-   - policy base class: TupleData and SealConcreteClass analyzer tests.
-   Measure pilot test time against the current timings.
-5. Migrate remaining families, one commit per family, focused tests per commit.
-6. Delete the fixtures; full suite (excluding package tests) green; package gates
-   once at the end.
-7. Upstream PR and release; switch CodingRules to the published 1.1.0 and drop the
-   local feed version.
+`ApplyAsync` asserts only what was declared with `Expect…()`. Everything else is on the outcome.
 
-## Behaviour changes to review during migration
+```csharp
+var shapeFirst = await Fixes.Pipelines()
+    .WithSource(source)
+    .FixingDiagnostic(DiagnosticIds.ExplicitCollectionSelectors)
+    .WithEquivalenceKey(PipelineCodeFixProvider.SelectorsKey)
+    .ApplyAsync();
 
-- Fixture-embedded assertions (InlineCondition "Extract is first", CompoundPredicate
-  `BlockKey`, Span "exactly one action", `[ExportCodeFixProvider]`) become one
-  explicit test each; cluster 4 decides whether they stay.
-- Outcome-path tests check compilation only through an explicit `ExpectCompiles()`
-  or `outcome.CompilerErrors`.
-- Hand-written Fix All scope tests rely on Microsoft testing's scope verification;
-  any scope-specific assertion it does not cover stays explicit.
-- Existing builder tests (NestedReturnDecision, ExplicitReturnDecision) move to
-  `RunningPlatform` references: offline and net10 instead of net8.
-- Diagnostic ordering is the library's (path, position); default file paths become
-  `/0/Test0.cs`.
+Assert.Equal([DiagnosticIds.ComposedProjection], shapeFirst.RemainingDiagnostics.Select(item => item.Id));
+Assert.Empty(shapeFirst.CompilerErrors);
+
+var finished = await shapeFirst.ThenApplyAsync(PipelineCodeFixProvider.ExtractKey);
+Assert.Empty(finished.RemainingDiagnostics);
+```
+
+### Pinned output
+
+Unchanged builder, plus a preset and a key. Microsoft testing also checks Fix All in every scope,
+the iteration count and that the fixed code compiles.
+
+```csharp
+await Fixes.InlineConditions()
+    .WithSource(TestCode.Create($$"""
+        class C
+        {
+            bool M(bool a, bool b) => {{InterpolateDiagnostic("a && b", InlineConditionAnalyzer.Rule)}};
+        }
+        """))
+    .WithEquivalenceKey(InlineConditionCodeFixProvider.ExpandKey)
+    .WithFixedCode(Expected.Read("InlineCondition.Fixed.cs.txt"))
+    .RunAsync();
+```
+
+### Analyzer test over a packaged consumer fixture
+
+Consumer fixtures are compiled by real builds, so they keep `// CR1300: text` comments instead of
+markup. `FindingMarkers` turns those comments into expected diagnostics.
+
+```csharp
+var findings = ConsumerFixture.Read("RepeatedFormatting", "Findings.cs");
+
+await Analyzers.RepeatedFormatting()
+    .WithSource(TestCode.Create(findings))
+    .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("RepeatedFormatting", "Accepted.cs"))
+    .ExpectDiagnostics(FindingMarkers.Read(findings, DiagnosticIds.RepeatedFormattingCandidate))
+    .RunAsync();
+```
+
+### Shared analyzer policy tests
+
+```csharp
+public sealed class TupleDataAnalyzerTests : AnalyzerPolicyTests<TupleDataAnalyzer>
+{
+    protected override DiagnosticDescriptor Rule => TupleDataAnalyzer.Rule;
+
+    // One declaration with exactly one finding, marked with {|#0:…|}.
+    protected override string Finding(string typeName) =>
+        $"class {typeName} {{ {{|#0:(int, int)|}} M() => default; }}";
+
+    // Feature-specific tests only.
+}
+```
+
+The base class runs: skips `.g.cs` files, skips `[GeneratedCode]` types, honours configured
+severity, honours scoped `#pragma` and `[SuppressMessage]` without hiding a neighbour.
+
+## Where the code goes
+
+- **Upstream (RoslynTesting 1.1.0):** `RoslynTestProject`, `InProject`, `WithEquivalenceKey`,
+  `WithIterations`, `WithAdditionalSource`, `WithAdditionalAnalyzers`, `FixingDiagnostic`,
+  `ExpectDiagnostics`, `ExpectFixedDiagnostics`, `ExpectSameOutput`, `ApplyAsync`,
+  `CodeFixOutcome`.
+- **CodingRules (`TestSupport/`):** `Fixes` / `Analyzers` / `Projects` presets, `ConsumerFixture`,
+  `Expected`, `FindingMarkers`, `AnalyzerPolicyTests<TAnalyzer>`.
+
+## Steps
+
+1. Move CodingRules to the published SDK 1.1.1 and drop the manual Pkcs references.
+2. Implement the upstream additions with tests; pack RoslynTesting `1.1.0-local.N` into
+   `artifacts/local-feed`.
+3. Pilot: Pipeline tests, one pinned test, one consumer fixture, TupleData and SealConcreteClass.
+   Show the migrated code before continuing.
+4. Migrate the remaining families, one commit each.
+5. Release upstream (RoslynTesting 1.1.0, SDK 1.1.2) and switch to the published packages.
+
+## Open question
+
+Markers must match each diagnostic's exact span. Most current tests only check ids, so migrating
+means writing markup for several hundred sources. That makes the tests stronger, but slower to
+migrate. The alternative is an id-only expectation (`ExpectDiagnosticIds("CR0400")`) for
+`ApplyAsync`.
+
+## Appendix: validated technical notes
+
+- Offline references: `new ReferenceAssemblies("net10.0")` with the host's trusted platform
+  assemblies in `TestState.AdditionalReferences`. The current default downloads the .NET 8
+  reference pack.
+- Language version, nullable and documentation mode come from overriding `CreateParseOptions` /
+  `CreateCompilationOptions`. Microsoft's defaults differ from the current fixtures, so presets set
+  them explicitly.
+- `ApplyAsync` reuses Microsoft testing's project creation and diagnostic matching through a
+  `RunImplAsync` override, so both paths build identical projects.
+- `CompilerErrors` includes nullable `CS86xx` warnings, matching today's `Compiles`.
+- Fixed and batch states use `MarkupMode.Allow`; otherwise diagnostics marked in fixed code are
+  silently ignored.
+- Microsoft testing already checks the `<auto-generated>` header and file-level `#pragma` on every
+  analyzer test; the policy base class covers only the rest.
+- The local feed holds only RoslynTesting prereleases. Repacking SDK 1.1.1 would collide with the
+  published one.

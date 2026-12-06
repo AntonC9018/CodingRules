@@ -1,19 +1,18 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
 public sealed class NamedArgumentPolicyTests
 {
+    private static readonly RoslynTestProject BaseProject = Projects.Preview
+        .WithReference(typeof(AllowPositionalArgumentsAttribute).Assembly);
+
     [Theory]
     [InlineData("class C { [CodingRules.AllowPositionalArguments] static void M(int x,int y) {} static void F() => M(1,2); }", 0)]
     [InlineData("class C { [CodingRules.AllowPositionalArguments] static void M(int x,int y) {} static void M(string x,string y) {} static void F() => M(\"a\",\"b\"); }", 1)]
@@ -38,29 +37,68 @@ public sealed class NamedArgumentPolicyTests
     [InlineData("namespace CodingRules { class AllowPositionalArgumentsAttribute : System.Attribute {} } class C { [CodingRules.AllowPositionalArguments] static void M(int x,int y) {} static void F() => M(1,2); }", 1)]
     public async Task ExactShippedAnnotation(string source, int expected)
     {
-        var document = NamedArgumentTestFixture.Document(source);
-        var diagnostics = await NamedArgumentTestFixture.Diagnostics(document);
-        Assert.Equal(expected, diagnostics.Length);
-        foreach (var diagnostic in diagnostics) Assert.Single(await NamedArgumentTestFixture.Actions(document, diagnostic));
+        if (expected == 0)
+        {
+            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject).WithSource(source).RunAsync();
+            return;
+        }
+
+        await Fixes.NamedArguments()
+            .WithSource(source)
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule)
+            .ExpectFixes(NamedArgumentAnalyzer.Rule, span: null, NamedArgumentCodeFixProvider.Key)
+            .RunAsync();
     }
 
     [Fact]
     public async Task AnnotationSurvivesProducerMetadataAndIsBclOnly()
     {
-        var producer = NamedArgumentTestFixture.Document("public class P { [CodingRules.AllowPositionalArguments] public static void M(int x,int y) {} public static void N(int x,int y) {} }");
-        var compilation = await producer.Project.GetCompilationAsync();
-        using var stream = new MemoryStream();
-        var result = compilation!.Emit(stream);
-        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-        var consumer = NamedArgumentTestFixture.Document("class C { static void F() { P.M(1,2); P.N(1,2); } }");
-        consumer = consumer.Project.AddMetadataReference(MetadataReference.CreateFromImage(stream.ToArray())).GetDocument(consumer.Id)!;
-        var diagnostic = Assert.Single(await NamedArgumentTestFixture.Diagnostics(consumer));
-        Assert.Contains("P.N", (await consumer.GetTextAsync()).ToString().Substring(diagnostic.Location.SourceSpan.Start - 3, 3));
-        await NamedArgumentTestFixture.Fix(consumer, diagnostic);
-        var model = await consumer.GetSemanticModelAsync();
-        Assert.Equal("CodingRules.Shared", model!.Compilation.GetTypeByMetadataName("P")!.GetMembers("M").Single().GetAttributes().Single().AttributeClass!.ContainingAssembly.Name);
-        Assert.DoesNotContain(typeof(AllowPositionalArgumentsAttribute).Assembly.GetReferencedAssemblies(), reference => reference.Name!.Contains("CodeAnalysis"));
-        Assert.Null(typeof(AllowPositionalArgumentsAttribute).GetCustomAttributes(typeof(System.Diagnostics.ConditionalAttribute), false).SingleOrDefault());
+        var producer = BaseProject.CompileReference(
+            "Producer",
+            """
+            public class P
+            {
+                [CodingRules.AllowPositionalArguments]
+                public static void M(int x, int y) { }
+                public static void N(int x, int y) { }
+            }
+            """);
+        var arguments = TestSpan.Create("(1, 2)");
+        var outcome = await Fixes.NamedArguments()
+            .InProject(BaseProject.WithReference(producer))
+            .WithSource($$"""
+                class C
+                {
+                    static void F()
+                    {
+                        P.M(1, 2);
+                        P.N{{arguments}};
+                    }
+                }
+                """)
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .Fix(NamedArgumentAnalyzer.Rule).On(arguments)
+            .ExpectCompiles()
+            .RunAsync();
+
+        var model = await outcome.Document.GetSemanticModelAsync();
+        Assert.Equal(
+            "CodingRules.Shared",
+            model!.Compilation.GetTypeByMetadataName("P")!
+                .GetMembers("M")
+                .Single()
+                .GetAttributes()
+                .Single()
+                .AttributeClass!
+                .ContainingAssembly
+                .Name);
+        Assert.DoesNotContain(
+            typeof(AllowPositionalArgumentsAttribute).Assembly.GetReferencedAssemblies(),
+            reference => reference.Name!.Contains("CodeAnalysis"));
+        Assert.Null(
+            typeof(AllowPositionalArgumentsAttribute)
+                .GetCustomAttributes(typeof(ConditionalAttribute), false)
+                .SingleOrDefault());
     }
 
     [Theory]
@@ -70,86 +108,151 @@ public sealed class NamedArgumentPolicyTests
     [InlineData("delegate int D(int x,int y); static D d = (x,y) => x;", "d(1,2)")]
     public async Task ConfigUsesCanonicalApiIds(string declaration, string call)
     {
-        var document = NamedArgumentTestFixture.Document("class C { " + declaration + " static object F() => " + call + "; }");
-        var model = await document.GetSemanticModelAsync();
-        var root = await document.GetSyntaxRootAsync();
+        var source = "class C { " + declaration + " static object F() => " + call + "; }";
+        var arguments = TestSpan.Create("(1,2)");
+        var original = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+            .WithSource(source.Mark(arguments))
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .RunAsync();
+
+        var model = await original.Document.GetSemanticModelAsync();
+        var root = await original.Document.GetSyntaxRootAsync();
         var owner = root!.DescendantNodes().First(node => node is InvocationExpressionSyntax or ObjectCreationExpressionSyntax);
         var symbol = (IMethodSymbol)model!.GetSymbolInfo(owner).Symbol!;
         var id = DocumentationCommentId.CreateDeclarationId(symbol.OriginalDefinition)!;
         var entry = symbol.ContainingAssembly.Name + "::" + id.Replace("%", "%25").Replace("#", "%23").Replace(";", "%3B").Replace("|", "%7C");
-        Assert.Single(await NamedArgumentTestFixture.Diagnostics(document));
         var config = "root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = malformed | Bad::M:%ZZ | " + entry + " | M:*\n";
-        var configured = NamedArgumentTestFixture.Document((await document.GetTextAsync()).ToString(), config);
-        Assert.True(configured.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions((await configured.GetSyntaxTreeAsync())!)
+
+        var configured = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+            .WithEditorConfig(config)
+            .WithSource(source)
+            .RunAsync();
+        Assert.True(configured.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider
+            .GetOptions((await configured.Document.GetSyntaxTreeAsync())!)
             .TryGetValue("dotnet_code_quality.CR0500.allow_positional_arguments", out var effective));
         Assert.Contains(entry, effective);
-        var configuredCompilation = await configured.Project.GetCompilationAsync();
-        Assert.Contains(DocumentationCommentId.GetSymbolsForDeclarationId(id, configuredCompilation!), candidate => DocumentationCommentId.CreateDeclarationId(candidate) == id);
-        Assert.Empty(await NamedArgumentTestFixture.Diagnostics(configured));
+        var configuredCompilation = await configured.Document.Project.GetCompilationAsync();
+        Assert.Contains(
+            DocumentationCommentId.GetSymbolsForDeclarationId(id, configuredCompilation!),
+            candidate => DocumentationCommentId.CreateDeclarationId(candidate) == id);
+
         if (id.Contains('~'))
         {
-            configured = NamedArgumentTestFixture.Document((await document.GetTextAsync()).ToString(), config.Replace(entry, symbol.ContainingAssembly.Name + "::" + id.Substring(0, id.IndexOf('~'))));
-            Assert.Single(await NamedArgumentTestFixture.Diagnostics(configured));
+            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+                .WithEditorConfig(config.Replace(entry, symbol.ContainingAssembly.Name + "::" + id.Substring(0, id.IndexOf('~'))))
+                .WithSource(source.Mark(arguments))
+                .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+                .RunAsync();
         }
     }
 
     [Fact]
     public async Task FileValueReplacesGlobalAndCanceledResolutionDoesNotPoisonCache()
     {
-        var document = NamedArgumentTestFixture.Document("class C { static int M(int x,int y) => x; static int F() => M(1,2); }");
-        var compilation = await document.Project.GetCompilationAsync();
-        var id = DocumentationCommentId.CreateDeclarationId(compilation!.GetTypeByMetadataName("C")!.GetMembers("M").Single())!;
+        var arguments = TestSpan.Create("(1,2)");
+        var original = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+            .WithSource($$"""
+                class C
+                {
+                    static int M(int x,int y) => x;
+                    static int F() => M{{arguments}};
+                }
+                """)
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .RunAsync();
+        var compilation = (await original.Document.Project.GetCompilationAsync())!;
+        var id = DocumentationCommentId.CreateDeclarationId(compilation.GetTypeByMetadataName("C")!.GetMembers("M").Single())!;
         var entry = compilation.Assembly.Name + "::" + id;
         var options = new Options(entry, null);
-        Assert.Empty(await Analyze(compilation, options));
-        Assert.Single(await Analyze(compilation, new Options(entry, "")));
-        Assert.Single(await Analyze(compilation, new Options(entry, "wrong")));
-        Assert.Empty(await Analyze(compilation, new Options("", entry)));
+        Assert.Empty(await AnalyzeOptions(options));
+        Assert.Single(await AnalyzeOptions(new Options(entry, "")));
+        Assert.Single(await AnalyzeOptions(new Options(entry, "wrong")));
+        Assert.Empty(await AnalyzeOptions(new Options("", entry)));
+
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new NamedArgumentAnalyzer()),
-            new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, options)).GetAnalyzerDiagnosticsAsync(cancellation.Token));
-        Assert.Empty(await Analyze(compilation, options));
-    }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => compilation
+            .WithAnalyzers([new NamedArgumentAnalyzer()], new AnalyzerOptions([], options))
+            .GetAnalyzerDiagnosticsAsync(cancellation.Token));
+        Assert.Empty(await AnalyzeOptions(options));
 
-    private static Task<ImmutableArray<Diagnostic>> Analyze(Compilation compilation, AnalyzerConfigOptionsProvider options) => compilation.WithAnalyzers(
-        ImmutableArray.Create<DiagnosticAnalyzer>(new NamedArgumentAnalyzer()), new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, options)).GetAnalyzerDiagnosticsAsync();
+        Task<ImmutableArray<Diagnostic>> AnalyzeOptions(AnalyzerConfigOptionsProvider provider)
+        {
+            return compilation
+                .WithAnalyzers([new NamedArgumentAnalyzer()], new AnalyzerOptions([], provider))
+                .GetAnalyzerDiagnosticsAsync();
+        }
+    }
 
     [Fact]
     public async Task NativeReservedIdTransportAndExplicitImplementationIsolation()
     {
-        const string source = "interface I { int M(int x,int y); } class C : I { int I.M(int x,int y) => x; static int F(I c) => c.M(1,2); }";
-        var document = NamedArgumentTestFixture.Document(source);
-        var compilation = (await document.Project.GetCompilationAsync())!;
+        var arguments = TestSpan.Create("(1,2)");
+        const string source = """
+            interface I { int M(int x,int y); }
+            class C : I
+            {
+                int I.M(int x,int y) => x;
+                static int F(I c) => c.M(1,2);
+            }
+            """;
+        var original = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+            .WithSource(source.Mark(arguments))
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .RunAsync();
+        var compilation = (await original.Document.Project.GetCompilationAsync())!;
         var implementation = compilation.GetTypeByMetadataName("C")!.GetMembers().OfType<IMethodSymbol>()
             .Single(method => method.MethodKind == MethodKind.ExplicitInterfaceImplementation);
         var id = DocumentationCommentId.CreateDeclarationId(implementation)!;
         Assert.Contains("I#M", id);
-        var raw = NamedArgumentTestFixture.Document(source, "root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + id);
-        raw.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions((await raw.GetSyntaxTreeAsync())!)
+
+        var raw = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+            .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + id)
+            .WithSource(source.Mark(arguments))
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .RunAsync();
+        raw.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider
+            .GetOptions((await raw.Document.GetSyntaxTreeAsync())!)
             .TryGetValue("dotnet_code_quality.CR0500.allow_positional_arguments", out var truncated);
         Assert.Equal(compilation.Assembly.Name + "::M:C.I", truncated);
+
         var encoded = id.Replace("#", "%23");
-        var configured = NamedArgumentTestFixture.Document(source, "root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + encoded);
-        configured.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions((await configured.GetSyntaxTreeAsync())!)
+        var configured = await Fixes.NamedArguments()
+            .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + encoded)
+            .WithSource(source.Mark(arguments))
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .Fix(NamedArgumentAnalyzer.Rule).On(arguments)
+            .ExpectCompiles()
+            .RunAsync();
+        configured.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider
+            .GetOptions((await configured.Document.GetSyntaxTreeAsync())!)
             .TryGetValue("dotnet_code_quality.CR0500.allow_positional_arguments", out var preserved);
         Assert.Equal(compilation.Assembly.Name + "::" + encoded, preserved);
-        var current = (await configured.Project.GetCompilationAsync())!;
-        Assert.Contains(DocumentationCommentId.GetSymbolsForDeclarationId(Uri.UnescapeDataString(encoded), current),
-            symbol => symbol is IMethodSymbol { MethodKind: MethodKind.ExplicitInterfaceImplementation } && DocumentationCommentId.CreateDeclarationId(symbol) == id);
-        await NamedArgumentTestFixture.Fix(configured, Assert.Single(await NamedArgumentTestFixture.Diagnostics(configured)));
+        var current = (await configured.Document.Project.GetCompilationAsync())!;
+        Assert.Contains(
+            DocumentationCommentId.GetSymbolsForDeclarationId(Uri.UnescapeDataString(encoded), current),
+            symbol => symbol is IMethodSymbol { MethodKind: MethodKind.ExplicitInterfaceImplementation }
+                && DocumentationCommentId.CreateDeclarationId(symbol) == id);
     }
-    private sealed class Options : AnalyzerConfigOptionsProvider
+
+    private sealed class Options(string global, string? file) : AnalyzerConfigOptionsProvider
     {
-        private readonly AnalyzerConfigOptions global;
-        private readonly AnalyzerConfigOptions file;
-        public Options(string global, string? file) { this.global = new Values(global); this.file = new Values(file); }
-        public override AnalyzerConfigOptions GlobalOptions => global;
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => file;
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => file;
+        private readonly AnalyzerConfigOptions globalOptions = new Values(global);
+        private readonly AnalyzerConfigOptions fileOptions = new Values(file);
+
+        public override AnalyzerConfigOptions GlobalOptions => globalOptions;
+
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => fileOptions;
+
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => fileOptions;
     }
+
     private sealed class Values(string? value) : AnalyzerConfigOptions
     {
-        public override bool TryGetValue(string key, out string result) { result = value ?? ""; return value is not null && key == "dotnet_code_quality.CR0500.allow_positional_arguments"; }
+        public override bool TryGetValue(string key, out string result)
+        {
+            result = value ?? "";
+            return value is not null && key == "dotnet_code_quality.CR0500.allow_positional_arguments";
+        }
     }
 }

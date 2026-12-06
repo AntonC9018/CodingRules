@@ -1,5 +1,3 @@
-using System.Linq;
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -20,19 +18,30 @@ public sealed class StatementOperationHostTests
         var source = "using System; public class C { static string Events = \"\"; "
             + "static int Get(int x) { Events += \"get\"; return x; } "
             + "static int Use(int x) { Events += \"use\"; return x; } " + member + " }";
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal("getgetuse", await StatementOperationTestFixture.Run(document));
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("CR0300", diagnostic.Id);
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(new[] { StatementOperationCodeFixProvider.ExpandKey, StatementOperationCodeFixProvider.ExtractKey },
-            actions.Select(action => action.EquivalenceKey));
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            Assert.Equal("getgetuse", await StatementOperationTestFixture.Run(changed));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .ExpectOutput("getgetuse")
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                span: null,
+                StatementOperationCodeFixProvider.ExpandKey,
+                StatementOperationCodeFixProvider.ExtractKey);
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Theory]
@@ -58,17 +67,22 @@ public sealed class StatementOperationHostTests
     public async Task AcceptedStatementHostsHaveACompilingSavedFix(string body, bool both)
     {
         var source = Prelude + "int Value { get; set; } static int M(bool flag, object value) { " + body + " } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Contains(actions, action => action.EquivalenceKey == StatementOperationCodeFixProvider.ExtractKey);
-        if (both) Assert.Contains(actions, action => action.EquivalenceKey == StatementOperationCodeFixProvider.ExpandKey);
-        foreach (var action in actions)
+        string[] keys = both
+            ? [StatementOperationCodeFixProvider.ExpandKey, StatementOperationCodeFixProvider.ExtractKey]
+            : [StatementOperationCodeFixProvider.ExtractKey];
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .ExpectFixes(StatementOperationAnalyzer.NestedRule, span: null, keys);
+
+        foreach (var key in keys)
         {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+            await test
+                .Fix(StatementOperationAnalyzer.NestedRule, key).OnSingle()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .RunAsync();
         }
     }
 
@@ -80,12 +94,14 @@ public sealed class StatementOperationHostTests
     [InlineData("static int Value => Use(Get(Get(1)));")]
     public async Task MemberInitializersAndBodiesKeepTheirEvaluationSite(string member)
     {
-        var document = StatementOperationTestFixture.Document(Prelude + member + "}");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExtractKey));
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        await Fixes.StatementOperations()
+            .WithSource(Prelude + member + "}")
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -96,8 +112,9 @@ public sealed class StatementOperationHostTests
     public async Task HostBoundariesAndDirectCounterpartsAreSilent(string imports, string body)
     {
         var source = imports + Prelude + "static int Get() => 1; static void M() { " + body + " } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 }

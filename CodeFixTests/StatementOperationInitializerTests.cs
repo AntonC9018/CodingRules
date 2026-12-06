@@ -1,4 +1,3 @@
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -34,10 +33,11 @@ public sealed class StatementOperationInitializerTests
     [InlineData("new() { WeeklyLessons = [], Groups = [] }")]
     public async Task DirectObjectInitializerValuesRemainAllowed(string expression)
     {
-        var document = StatementOperationTestFixture.Document(Prelude
-            + "static C M() { C result = " + expression + "; return result; } }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        var source = Prelude + "static C M() { C result = " + expression + "; return result; } }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -47,20 +47,21 @@ public sealed class StatementOperationInitializerTests
     [InlineData("static C Instance { get; } = new C { Value = 42 };")]
     public async Task DirectObjectInitializersRemainAllowedAcrossHosts(string member)
     {
-        var document = StatementOperationTestFixture.Document(Prelude + member + " }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(Prelude + member + " }")
+            .RunAsync();
     }
 
     [Theory]
     [InlineData("new C { Value = Use(Get(Get(1))) }", "CR0300")]
     public async Task CombinedInitializerRightHandSidesStillReport(string expression, string expectedId)
     {
-        var document = StatementOperationTestFixture.Document(Prelude
-            + "static C M(int value) { var result = " + expression + "; return result; } }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal(expectedId, diagnostic.Id);
+        var source = Prelude + "static C M(int value) { var result = " + expression + "; return result; } }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectDiagnostic(expectedId)
+            .RunAsync();
     }
 
     [Theory]
@@ -68,19 +69,19 @@ public sealed class StatementOperationInitializerTests
     [InlineData("value++ + 1")]
     public async Task ConsumedMutationsOutsideInitializersStillReportAndFix(string expression)
     {
-        var document = StatementOperationTestFixture.Document(Prelude
-            + "static int M(int value) => " + expression + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("CR0302", diagnostic.Id);
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(
-                await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        var source = Prelude + "static int M(int value) => " + expression + "; }";
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule)
+            .ExpectFixes(
+                StatementOperationAnalyzer.CombinedRule,
+                span: null,
+                StatementOperationCodeFixProvider.ExpandKey)
+            .Fix(StatementOperationAnalyzer.CombinedRule, StatementOperationCodeFixProvider.ExpandKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 }

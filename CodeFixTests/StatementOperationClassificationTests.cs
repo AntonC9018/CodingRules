@@ -1,12 +1,7 @@
-using System;
-using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -24,19 +19,24 @@ public sealed class StatementOperationClassificationTests
     public async Task NetstandardFrameworkPipelinesAreAllowedButSourceImitationsStillWarn(string expression, string type, string imitation)
     {
         var source = "using System.Linq; class C { static string M(int[] values) => " + expression + "; } " + imitation;
-        var tree = CSharpSyntaxTree.ParseText(source);
         var reference = MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "References", "netstandard.dll"));
-        var compilation = CSharpCompilation.Create("PipelineTest", new[] { tree }, new[] { reference },
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        var model = compilation.GetSemanticModel(tree);
-        var select = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single(call => call.Expression.ToString().EndsWith("Select", StringComparison.Ordinal));
+        var project = RoslynTestProject.Referencing(reference);
+        var test = Analyzers.For<StatementOperationAnalyzer>(project)
+            .WithSource(source);
+
+        if (imitation.Length > 0)
+        {
+            test = test.ExpectDiagnostic(StatementOperationAnalyzer.NestedRule);
+        }
+
+        var outcome = await test.RunAsync();
+        var model = (await outcome.Document.GetSemanticModelAsync())!;
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var select = root.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(call => call.Expression.ToString().EndsWith("Select", StringComparison.Ordinal));
         var symbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(select).Symbol);
         Assert.Equal(type, symbol.ContainingType.Name);
-        Assert.Equal(imitation.Length == 0 ? "netstandard" : "PipelineTest", symbol.ContainingAssembly.Name);
-        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new StatementOperationAnalyzer())).GetAnalyzerDiagnosticsAsync();
-        if (imitation.Length == 0) Assert.Empty(diagnostics);
-        else Assert.Equal("CR0300", Assert.Single(diagnostics).Id);
+        Assert.Equal(imitation.Length == 0 ? "netstandard" : outcome.Document.Project.AssemblyName, symbol.ContainingAssembly.Name);
     }
 
     [Theory]
@@ -49,37 +49,49 @@ public sealed class StatementOperationClassificationTests
     [InlineData("", "return value is >= (1 + 2 + 3) and < (4 + 5 + 6) ? 1 : 0;")]
     public async Task ConstantAndRuntimeArithmeticAreAcceptedWithMutationNeighborsStillFixable(string member, string body)
     {
-        var source = "class C { " + member + " static int Constant(int value) { " + body
-            + " } static int Runtime() { var value = 1 + 2 + 3; return value; } static int Mutation(int x) { return x++ + 1; } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("CR0302", diagnostic.Id);
-        var root = await document.GetSyntaxRootAsync();
-        Assert.Equal("Mutation", root!.FindNode(diagnostic.Location.SourceSpan).Ancestors()
-            .OfType<MethodDeclarationSyntax>().First().Identifier.Text);
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        var mutation = TestSpan.Create("x++ + 1");
+        var source = $$"""
+            class C
+            {
+                {{member}}
+                static int Constant(int value) { {{body}} }
+                static int Runtime() { var value = 1 + 2 + 3; return value; }
+                static int Mutation(int x) { return {{mutation}}; }
+            }
+            """;
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule, mutation)
+            .ExpectFixes(
+                StatementOperationAnalyzer.CombinedRule,
+                mutation,
+                StatementOperationCodeFixProvider.ExpandKey)
+            .Fix(StatementOperationAnalyzer.CombinedRule, StatementOperationCodeFixProvider.ExpandKey).On(mutation)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task RuntimePatternGuardRemainsFixable()
     {
-        var document = StatementOperationTestFixture.Document(Prelude
-            + "static int M(object value) => value switch { int x when Use(Get(Get(x))) > 0 => x, _ => 0 }; }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("CR0300", diagnostic.Id);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document,
-            StatementOperationCodeFixProvider.ExtractKey));
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var nested = TestSpan.Create("Get(Get(x))");
+        var source = $$"""
+            {{Prelude}}
+                static int M(object value) => value switch { int x when Use({{nested}}) > 0 => x, _ => 0 };
+            }
+            """;
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -105,30 +117,35 @@ public sealed class StatementOperationClassificationTests
     [InlineData("string.Join(\",\", values.Select(x => Get(x)))")]
     public async Task DirectAndSimpleValuesRemainAllowed(string expression)
     {
-        var document = StatementOperationTestFixture.Document(Prelude + "static void M(string text, int a, int[] values) { " + expression + "; } }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        var source = Prelude + "static void M(string text, int a, int[] values) { " + expression + "; } }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
-    [InlineData("Use(Get(Get(value: a)))", "CR0300")]
-    [InlineData("Use(Collect(Array.Empty<int>()))", "CR0300")]
-    [InlineData("Use(flag ? a : b)", "CR0301")]
-    [InlineData("Use(a++)", "CR0300")]
-    [InlineData("Use((a = b))", "CR0300")]
-    public async Task SourceArgumentBoundaryIsMechanical(string expression, string id)
+    [InlineData("Use(Get(Get(value: a)))", "CR0300", StatementOperationCodeFixProvider.ExpandKey, StatementOperationCodeFixProvider.ExtractKey)]
+    [InlineData("Use(Collect(Array.Empty<int>()))", "CR0300", StatementOperationCodeFixProvider.ExpandKey, StatementOperationCodeFixProvider.ExtractKey)]
+    [InlineData("Use(flag ? a : b)", "CR0301", StatementOperationCodeFixProvider.ExtractKey, StatementOperationCodeFixProvider.ExpandKey)]
+    [InlineData("Use(a++)", "CR0300", StatementOperationCodeFixProvider.ExpandKey)]
+    [InlineData("Use((a = b))", "CR0300", StatementOperationCodeFixProvider.ExpandKey)]
+    public async Task SourceArgumentBoundaryIsMechanical(string expression, string id, params string[] keys)
     {
         var source = Prelude + "static void M(int a, int b, double number, bool flag) { " + expression + "; } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Equal(id, Assert.Single(await StatementOperationTestFixture.Diagnostics(document)).Id);
-        var actions = await StatementOperationTestFixture.Actions(document, (await StatementOperationTestFixture.Diagnostics(document))[0]);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(id)
+            .ExpectFixes(id, span: null, keys);
+
+        foreach (var key in keys)
         {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+            await test
+                .Fix(id, key).OnSingle()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .RunAsync();
         }
     }
 
@@ -138,8 +155,12 @@ public sealed class StatementOperationClassificationTests
     [InlineData("return flag ? a : b;")]
     public async Task WholeNamedOrDirectReturnedConditionalIsAllowed(string statement)
     {
-        var source = "class C { static int M(bool flag, int a, int b) { " + statement + (statement.StartsWith("return") ? "" : "return a;") + " } }";
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(StatementOperationTestFixture.Document(source)));
+        var suffix = statement.StartsWith("return", StringComparison.Ordinal) ? "" : "return a;";
+        var source = "class C { static int M(bool flag, int a, int b) { " + statement + suffix + " } }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -147,9 +168,11 @@ public sealed class StatementOperationClassificationTests
     [InlineData("dotnet_diagnostic.CR0300.severity = none", "CR0301")]
     public async Task DisabledHigherReasonExposesEnabledReason(string options, string expected)
     {
-        var document = StatementOperationTestFixture.Document(Prelude + "static int M(bool flag) => Use(flag ? 1 : 2); }",
-            "root = true\n[*.cs]\n" + options);
-        Assert.Equal(expected, Assert.Single(await StatementOperationTestFixture.Diagnostics(document)).Id);
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithEditorConfig("root = true\n[*.cs]\n" + options)
+            .WithSource(Prelude + "static int M(bool flag) => Use(flag ? 1 : 2); }")
+            .ExpectDiagnostic(expected)
+            .RunAsync();
     }
 
     [Theory]
@@ -157,17 +180,43 @@ public sealed class StatementOperationClassificationTests
     [InlineData("[System.Diagnostics.CodeAnalysis.SuppressMessage(\"Readability\", \"CR0302\", Justification = \"Formula\")]\n", "")]
     public async Task StandardDriverSuppressionIsScopedToConsumedMutation(string before, string after)
     {
-        var methods = "static int Formula(int a, int b, int c) => a++ + b + c;\n";
-        var neighbor = "static int Neighbor(int a, int b, int c) => a++ + b + c;\n";
-        var baseline = StatementOperationTestFixture.Document("class C {\n" + methods + neighbor + "}");
-        Assert.Equal(2, (await StatementOperationTestFixture.Diagnostics(baseline)).Length);
-        var document = StatementOperationTestFixture.Document("class C {\n" + before + methods + after + neighbor + "}");
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("CR0302", diagnostic.Id);
-        Assert.Contains("Neighbor", (await document.GetTextAsync()).Lines[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ToString());
-        var compilation = await document.Project.GetCompilationAsync();
-        var options = new CompilationWithAnalyzersOptions(document.Project.AnalyzerOptions, null, true, false, reportSuppressedDiagnostics: true);
-        var all = await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new StatementOperationAnalyzer()), options).GetAnalyzerDiagnosticsAsync();
+        var baselineFormula = TestSpan.Create("a++ + b + c");
+        var baselineNeighbor = TestSpan.Create("a++ + b + c");
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource($$"""
+                class C
+                {
+                    static int Formula(int a, int b, int c) => {{baselineFormula}};
+                    static int Neighbor(int a, int b, int c) => {{baselineNeighbor}};
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule, baselineFormula)
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule, baselineNeighbor)
+            .RunAsync();
+
+        var suppressed = TestSpan.Create("a++ + b + c");
+        var active = TestSpan.Create("a++ + b + c");
+        var outcome = await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource($$"""
+                class C
+                {
+                {{before}}static int Formula(int a, int b, int c) => {{suppressed}};
+                {{after}}static int Neighbor(int a, int b, int c) => {{active}};
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule, active)
+            .RunAsync();
+
+        var compilation = await outcome.Document.Project.GetCompilationAsync();
+        var options = new CompilationWithAnalyzersOptions(
+            outcome.Document.Project.AnalyzerOptions,
+            null,
+            true,
+            false,
+            reportSuppressedDiagnostics: true);
+        var all = await compilation!
+            .WithAnalyzers([new StatementOperationAnalyzer()], options)
+            .GetAnalyzerDiagnosticsAsync();
         Assert.Equal(2, all.Length);
         Assert.Single(all.Where(item => item.IsSuppressed));
         Assert.Single(all.Where(item => !item.IsSuppressed));

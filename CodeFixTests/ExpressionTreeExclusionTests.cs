@@ -1,7 +1,5 @@
-using System.Collections.Immutable;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -13,26 +11,44 @@ namespace CodingRules;
 /// </summary>
 public sealed class ExpressionTreeExclusionTests
 {
-    private static readonly ImmutableArray<MetadataReference> References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-        .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToImmutableArray<MetadataReference>();
-
     [Fact]
     public async Task DelegateBodiesAreReported()
     {
-        var ids = (await Analyze(Source(tree: false))).Select(diagnostic => diagnostic.Id).Order();
-        Assert.Equal(
-            new[]
-            {
-                DiagnosticIds.MixedConditionOperators, DiagnosticIds.NestedArgumentOperation,
-                DiagnosticIds.NestedArgumentOperation, DiagnosticIds.NestedChainLambda, DiagnosticIds.Utf8StringLiteral,
-            }.Order(),
-            ids);
+        var condition = TestSpan.Create("item.A > 0 && item.B > 0 || item.C > 0 && item.A < 9");
+        var firstNested = TestSpan.Create("Get(Get(item.A))");
+        var chain = TestSpan.Create("row => row.Select(cell => cell.ToString())");
+        var bytes = TestSpan.Create("""Encoding.UTF8.GetBytes("abc")""");
+        var secondNested = TestSpan.Create("Get(Get(item.B))");
+        var source = Source(tree: false)
+            .Mark(condition)
+            .Mark(firstNested)
+            .Mark(chain)
+            .Mark(bytes)
+            .Mark(secondNested);
+
+        await Analyze(source)
+            .ExpectDiagnostic(InlineConditionAnalyzer.MixedRule, condition)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, firstNested)
+            .ExpectDiagnostic(NestedChainLambdaAnalyzer.Rule, chain)
+            .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule, bytes)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, secondNested)
+            .RunAsync();
     }
 
     [Fact]
     public async Task ExpressionTreeLambdasAndQueriesAreIgnored()
     {
-        Assert.Empty(await Analyze(Source(tree: true)));
+        await Analyze(Source(tree: true)).RunAsync();
+    }
+
+    private static AnalyzerTestBuilder<StatementOperationAnalyzer, DefaultVerifier> Analyze(string source)
+    {
+        return Analyzers.For<StatementOperationAnalyzer>(Projects.CSharp12)
+            .WithAdditionalAnalyzers(
+                new InlineConditionAnalyzer(),
+                new NestedChainLambdaAnalyzer(),
+                new Utf8LiteralAnalyzer())
+            .WithSource(source);
     }
 
     private static string Source(bool tree)
@@ -60,16 +76,5 @@ public sealed class ExpressionTreeExclusionTests
                 }
             }
             """;
-    }
-
-    private static async Task<ImmutableArray<Diagnostic>> Analyze(string source)
-    {
-        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp12), path: "Test.cs");
-        var compilation = CSharpCompilation.Create("ExpressionTreeTests", [tree], References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.Empty(compilation.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error));
-        var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(new StatementOperationAnalyzer(),
-            new InlineConditionAnalyzer(), new NestedChainLambdaAnalyzer(), new Utf8LiteralAnalyzer());
-        return await compilation.WithAnalyzers(analyzers).GetAnalyzerDiagnosticsAsync();
     }
 }

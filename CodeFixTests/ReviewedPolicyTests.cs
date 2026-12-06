@@ -1,7 +1,4 @@
-using System.Collections.Immutable;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
-using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -9,53 +6,88 @@ namespace CodingRules;
 public sealed class ReviewedPolicyTests
 {
     [Theory]
-    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 }; }", 0)]
-    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 + 2 + 3 }; }", 0)]
-    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1); return value; } }", 0)]
-    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1+2+3); return value; } }", 0)]
-    public async Task RecordUpdatesAndLookupCastsRetainInnerOperationChecks(string source, int count)
+    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 }; }")]
+    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 + 2 + 3 }; }")]
+    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1); return value; } }")]
+    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1+2+3); return value; } }")]
+    public async Task RecordUpdatesAndLookupCastsRetainInnerOperationChecks(string source)
     {
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal(count, (await StatementOperationTestFixture.Diagnostics(document)).Length);
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
     public async Task OrdinaryComputationPrefersLocalAndSimplifiesTypes()
     {
-        var document = StatementOperationTestFixture.Document("using System.Text; class C { static string Use(StringBuilder value) => value.Capacity.ToString(); static StringBuilder Create(int capacity) => new(capacity); public static string Run() => Use(Create(Create(4).Capacity)); }");
-        var before = await StatementOperationTestFixture.Run(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(StatementOperationCodeFixProvider.ExpandKey, actions[0].EquivalenceKey);
-        var operation = Assert.Single((await actions[0].GetOperationsAsync(default)).OfType<ApplyChangesOperation>());
-        var changed = operation.ChangedSolution.GetDocument(document.Id)!;
-        var source = (await changed.GetTextAsync()).ToString();
-        Assert.DoesNotContain("global::", source);
-        Assert.DoesNotContain("Calculate", source);
-        Assert.Equal(before, await StatementOperationTestFixture.Run(await StatementOperationTestFixture.Reparse(changed)));
+        var argument = TestSpan.Create("Create(Create(4).Capacity)");
+        var outcome = await Fixes.StatementOperations()
+            .WithSource($$"""
+                using System.Text;
+                class C
+                {
+                    static string Use(StringBuilder value) => value.Capacity.ToString();
+                    static StringBuilder Create(int capacity) => new(capacity);
+                    public static string Run() => Use({{argument}});
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, argument)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                argument,
+                StatementOperationCodeFixProvider.ExpandKey,
+                StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(argument)
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.DoesNotContain("global::", outcome.Text);
+        Assert.DoesNotContain("Calculate", outcome.Text);
     }
 
     [Fact]
     public async Task ConditionalHelperUsesReturnsInsteadOfStagingTheDecision()
     {
-        var document = StatementOperationTestFixture.Document("class C { static int Use(int value) => value; static int M(int month,int year) => Use(month >= 8 ? year : year - 1); }");
-        var changed = await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExtractKey);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("return year;", text);
-        Assert.Contains("return year - 1;", text);
-        await StatementOperationTestFixture.Compiles(await StatementOperationTestFixture.Reparse(changed));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var conditional = TestSpan.Create("month >= 8 ? year : year - 1");
+        var outcome = await Fixes.StatementOperations()
+            .WithSource($$"""
+                class C
+                {
+                    static int Use(int value) => value;
+                    static int M(int month, int year) => Use({{conditional}});
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule, conditional)
+            .Fix(StatementOperationAnalyzer.ConditionalRule, StatementOperationCodeFixProvider.ExtractKey).On(conditional)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("return year;", outcome.Text);
+        Assert.Contains("return year - 1;", outcome.Text);
     }
 
     [Fact]
     public async Task SimplifiedTypeStillDisambiguatesAConflictingShortName()
     {
-        var document = StatementOperationTestFixture.Document("class StringBuilder {} class C { static string Use(System.Text.StringBuilder value) => value.Capacity.ToString(); static System.Text.StringBuilder Create(int capacity) => new(capacity); public static string Run() => Use(Create(Create(4).Capacity)); }");
-        var changed = await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExpandKey);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("System.Text.StringBuilder", text);
-        Assert.DoesNotContain("global::", text);
-        Assert.Equal(await StatementOperationTestFixture.Run(document), await StatementOperationTestFixture.Run(await StatementOperationTestFixture.Reparse(changed)));
+        var argument = TestSpan.Create("Create(Create(4).Capacity)");
+        var outcome = await Fixes.StatementOperations()
+            .WithSource($$"""
+                class StringBuilder { }
+                class C
+                {
+                    static string Use(System.Text.StringBuilder value) => value.Capacity.ToString();
+                    static System.Text.StringBuilder Create(int capacity) => new(capacity);
+                    public static string Run() => Use({{argument}});
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, argument)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(argument)
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Contains("System.Text.StringBuilder", outcome.Text);
+        Assert.DoesNotContain("global::", outcome.Text);
     }
 
     [Theory]
@@ -65,57 +97,116 @@ public sealed class ReviewedPolicyTests
     [InlineData("bool value; if (flag) { value = true; } else { return false; } return value;", 0)]
     public async Task BranchingBooleanValuesHaveTheirOwnManualFinding(string body, int count)
     {
-        var document = StatementOperationTestFixture.Document("class C { bool M(bool flag) { " + body + " } }");
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostics = await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new DecisionValueAnalyzer())).GetAnalyzerDiagnosticsAsync();
-        Assert.Equal(count, diagnostics.Count(item => item.Id == "CR0303"));
-        Assert.DoesNotContain(diagnostics, item => item.Id == "AD0001");
+        await Analyzers.For<DecisionValueAnalyzer>(Projects.Preview)
+            .WithSource("class C { bool M(bool flag) { " + body + " } }")
+            .ExpectDiagnosticCount(DecisionValueAnalyzer.Rule, count)
+            .RunAsync();
     }
 
     [Fact]
     public async Task WhitespaceAndAssessmentChecksRequireControlFlow()
     {
-        var document = StatementOperationTestFixture.Document("class C { static bool IsAssessment(string text) => text.Length > 2; bool M(string text) => !string.IsNullOrWhiteSpace(text) && !IsAssessment(text); }");
-        Assert.Contains(await InlineConditionTestFixture.Diagnostics(document), item => item.Id == "CR0203");
+        var condition = TestSpan.Create("!string.IsNullOrWhiteSpace(text) && !IsAssessment(text)");
+
+        await Analyzers.For<InlineConditionAnalyzer>(Projects.Preview)
+            .WithSource($$"""
+                class C
+                {
+                    static bool IsAssessment(string text) => text.Length > 2;
+                    bool M(string text) => {{condition}};
+                }
+                """)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .RunAsync();
     }
+
     [Fact]
     public async Task StableParameterIsReusedButCapturedParameterIsFrozen()
     {
-        var stable = StatementOperationTestFixture.Document("class C { static int Get(int value) => value + 1; static string Use(string text,int value) => text + value; public static string Run() { string text = \"before\"; return Use(text, Get(Get(1))); } }");
-        var changed = await StatementOperationTestFixture.Fix(stable, StatementOperationCodeFixProvider.ExpandKey);
-        Assert.DoesNotContain("text2 = text", (await changed.GetTextAsync()).ToString());
-        Assert.Equal(await StatementOperationTestFixture.Run(stable), await StatementOperationTestFixture.Run(await StatementOperationTestFixture.Reparse(changed)));
-        var captured = StatementOperationTestFixture.Document("class C { static string Use(string text,int value) => text + value; public static string Run() { string text = \"before\"; int Get(int value) { text = \"after\"; return value; } return Use(text, Get(Get(1))); } }");
-        changed = await StatementOperationTestFixture.Fix(captured, StatementOperationCodeFixProvider.ExpandKey);
-        Assert.Equal("before1", await StatementOperationTestFixture.Run(await StatementOperationTestFixture.Reparse(changed)));
+        var stableArgument = TestSpan.Create("Get(Get(1))");
+        var stableOutcome = await Fixes.StatementOperations()
+            .WithSource($$"""
+                class C
+                {
+                    static int Get(int value) => value + 1;
+                    static string Use(string text, int value) => text + value;
+                    public static string Run()
+                    {
+                        string text = "before";
+                        return Use(text, {{stableArgument}});
+                    }
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, stableArgument)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(stableArgument)
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.DoesNotContain("text2 = text", stableOutcome.Text);
+
+        var capturedArgument = TestSpan.Create("Get(Get(1))");
+        await Fixes.StatementOperations()
+            .WithSource($$"""
+                class C
+                {
+                    static string Use(string text, int value) => text + value;
+                    public static string Run()
+                    {
+                        string text = "before";
+                        int Get(int value) { text = "after"; return value; }
+                        return Use(text, {{capturedArgument}});
+                    }
+                }
+                """)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, capturedArgument)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(capturedArgument)
+            .ExpectOutput("before1")
+            .RunAsync();
     }
 
     [Fact]
     public async Task ComparerRepresentationOverloadsAreAllowedWithoutExemptingOtherEqualsMethods()
     {
-        const string source = "using System; using System.Collections.Generic; class C : IEqualityComparer<string> { public bool Equals(string? x,string? y)=>x==y; public bool Equals(ReadOnlySpan<char> x,ReadOnlySpan<char> y)=>x.SequenceEqual(y); public int GetHashCode(string value)=>value.GetHashCode(); } class D { public bool Equals(int left,int right)=>left==right; public bool Equals(int left,string right)=>false; }";
-        var document = StatementOperationTestFixture.Document(source);
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostics = await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new OverloadConfigurationAnalyzer())).GetAnalyzerDiagnosticsAsync();
-        Assert.Equal(2, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal("CR1001", diagnostic.Id));
+        var first = TestSpan.Create("Equals");
+        var second = TestSpan.Create("Equals");
+
+        await Analyzers.For<OverloadConfigurationAnalyzer>(Projects.Preview)
+            .WithSource($$"""
+                using System;
+                using System.Collections.Generic;
+                class C : IEqualityComparer<string>
+                {
+                    public bool Equals(string? x, string? y) => x == y;
+                    public bool Equals(ReadOnlySpan<char> x, ReadOnlySpan<char> y) => x.SequenceEqual(y);
+                    public int GetHashCode(string value) => value.GetHashCode();
+                }
+                class D
+                {
+                    public bool {{first}}(int left, int right) => left == right;
+                    public bool {{second}}(int left, string right) => false;
+                }
+                """)
+            .ExpectDiagnostic(OverloadConfigurationAnalyzer.Rule, first)
+            .ExpectDiagnostic(OverloadConfigurationAnalyzer.Rule, second)
+            .RunAsync();
     }
 
     [Fact]
     public async Task SingleMemberRecordUpdatesHaveNewlinesAndTrailingComma()
     {
-        var document = StatementOperationTestFixture.Document("record C(int State) { C M(C frame) => frame with { State = 1 }; }");
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostics = await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new InitializerCallLayoutAnalyzer())).GetAnalyzerDiagnosticsAsync();
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("CR0801", diagnostic.Id);
-        var actions = new List<Microsoft.CodeAnalysis.CodeActions.CodeAction>();
-        await new InitializerCallLayoutCodeFixProvider().RegisterCodeFixesAsync(new Microsoft.CodeAnalysis.CodeFixes.CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), default));
-        var operation = Assert.Single((await Assert.Single(actions).GetOperationsAsync(default)).OfType<ApplyChangesOperation>());
-        var changed = operation.ChangedSolution.GetDocument(document.Id)!;
-        var source = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("with\n", source);
-        Assert.Contains("State = 1,", source);
-        await StatementOperationTestFixture.Compiles(await StatementOperationTestFixture.Reparse(changed));
+        var brace = TestSpan.Create("{");
+        var outcome = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
+            .WithSource($"record C(int State) {{ C M(C frame) => frame with {brace} State = 1 }}; }}")
+            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.InitializerRule, brace)
+            .ExpectFixes(
+                InitializerCallLayoutAnalyzer.InitializerRule,
+                brace,
+                nameof(InitializerCallLayoutCodeFixProvider))
+            .Fix(InitializerCallLayoutAnalyzer.InitializerRule, nameof(InitializerCallLayoutCodeFixProvider)).On(brace)
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains("with\n", outcome.Text);
+        Assert.Contains("State = 1,", outcome.Text);
     }
 }

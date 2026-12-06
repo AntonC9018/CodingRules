@@ -1,4 +1,4 @@
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -11,7 +11,8 @@ public sealed class ReviewedCompoundArgumentTests
     [InlineData("new Counter(10)")]
     public async Task StructTemporaryRetainsReceiverAndArgumentEvaluationOrder(string receiver)
     {
-        var source = """
+        var operation = TestSpan.Create($"{receiver}.Read(Input(2))");
+        var source = $$"""
             struct Counter(int value)
             {
                 public int Read(int delta) { value += delta; return value; }
@@ -26,24 +27,31 @@ public sealed class ReviewedCompoundArgumentTests
                 public static string Run()
                 {
                     trace = "";
-                    var result = Use(RECEIVER.Read(Input(2)));
+                    var result = Use({{operation}});
                     return result + ":" + trace;
                 }
             }
-            """.Replace("RECEIVER", receiver);
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var before = await StatementOperationTestFixture.Run(document);
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
+            """;
+
+        string[] keys =
+        [
+            StatementOperationCodeFixProvider.ExpandKey,
+            StatementOperationCodeFixProvider.ExtractKey,
+        ];
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, operation)
+            .ExpectFixes(StatementOperationAnalyzer.NestedRule, operation, keys);
+
+        foreach (var key in keys)
         {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-                document, action.EquivalenceKey!, diagnostic.Id));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-            Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
+            await test
+                .Fix(StatementOperationAnalyzer.NestedRule, key).On(operation)
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectSameOutput()
+                .RunAsync();
         }
     }
 
@@ -54,7 +62,8 @@ public sealed class ReviewedCompoundArgumentTests
     [InlineData("GetReadOnlyReference()")]
     public async Task AliasedStructReceiversKeepTheirStorageDuringArgumentMutation(string receiver)
     {
-        var source = """
+        var argument = TestSpan.Create("Mutate(Mutate(2))");
+        var source = $$"""
             struct Counter(int value)
             {
                 public int Value = value;
@@ -76,35 +85,38 @@ public sealed class ReviewedCompoundArgumentTests
                         local.Value = 50;
                         return delta;
                     }
-                    var result = Use(RECEIVER.Read(Mutate(Mutate(2))));
+                    var result = Use({{receiver}}.Read({{argument}}));
                     return result + ":" + stored.Value + ":" + local.Value;
                 }
             }
-            """.Replace("RECEIVER", receiver);
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var before = await StatementOperationTestFixture.Run(document);
-        var initialActions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(StatementOperationCodeFixProvider.ExtractKey, Assert.Single(initialActions).EquivalenceKey);
-        for (var pass = 0; pass < 8; pass++)
+            """;
+
+        string[] passTwoKeys = receiver == "local"
+            ? [StatementOperationCodeFixProvider.ExpandKey]
+            : [StatementOperationCodeFixProvider.ExpandKey, StatementOperationCodeFixProvider.ExtractKey];
+        var extracted = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, argument)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                argument,
+                StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).On(argument)
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .ExpectFixes(StatementOperationAnalyzer.NestedRule, span: null, passTwoKeys);
+
+        foreach (var key in passTwoKeys)
         {
-            var diagnostics = await StatementOperationTestFixture.Diagnostics(document);
-            if (diagnostics.IsEmpty) return;
-            diagnostic = diagnostics[0];
-            var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-            Assert.NotEmpty(actions);
-            foreach (var action in actions)
-            {
-                var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-                    document, action.EquivalenceKey!, diagnostic.Id));
-                await StatementOperationTestFixture.Compiles(changed);
-                Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
-            }
-            document = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-                document, actions[0].EquivalenceKey!, diagnostic.Id));
+            await extracted
+                .Fix(StatementOperationAnalyzer.NestedRule, key).OnSingle()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectSameOutput()
+                .RunAsync();
         }
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
     }
 
     [Theory]
@@ -112,7 +124,8 @@ public sealed class ReviewedCompoundArgumentTests
     [InlineData(true, "missing:1")]
     public async Task ConditionalAssertionKeepsLookupInsideTheConditionalCall(bool debug, string expected)
     {
-        var source = (debug ? "#define DEBUG\n" : "") + """
+        var comparison = TestSpan.Create("""ReadRoot().GetProperty("fileCount").GetInt32() >= 1""");
+        var source = (debug ? "#define DEBUG\n" : "") + $$"""
             using System.Collections.Generic;
             using System.Diagnostics;
             using System.Text.Json;
@@ -125,7 +138,7 @@ public sealed class ReviewedCompoundArgumentTests
                     JsonElement ReadRoot() { reads++; return data.RootElement; }
                     try
                     {
-                        Debug.Assert(ReadRoot().GetProperty("fileCount").GetInt32() >= 1, "message");
+                        Debug.Assert({{comparison}}, "message");
                         return "done:" + reads;
                     }
                     catch (KeyNotFoundException)
@@ -135,23 +148,28 @@ public sealed class ReviewedCompoundArgumentTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(StatementOperationCodeFixProvider.ExtractKey, Assert.Single(actions).EquivalenceKey);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-            document, actions[0].EquivalenceKey!, diagnostic.Id));
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectOutput(expected)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, comparison)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                comparison,
+                StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).On(comparison)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectOutput(expected)
+            .RunAsync();
     }
 
     [Fact]
     public async Task JsonLookupComparisonHasNamedStepsAndPreservesItsResult()
     {
-        const string source = """
+        var comparison = TestSpan.Create("""data.RootElement.GetProperty("fileCount").GetInt32() >= 1""");
+        var source = $$"""
             using System.Text.Json;
             class C
             {
@@ -159,25 +177,23 @@ public sealed class ReviewedCompoundArgumentTests
                 public static string Run()
                 {
                     using var data = JsonDocument.Parse("{\"fileCount\":2}");
-                    return Check(data.RootElement.GetProperty("fileCount").GetInt32() >= 1);
+                    return Check({{comparison}});
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await StatementOperationTestFixture.Diagnostics(document);
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("CR0300", diagnostic.Id);
-        var before = await StatementOperationTestFixture.Run(document);
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-                document, action.EquivalenceKey!, diagnostic.Id));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-            Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
-        }
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, comparison)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                comparison,
+                StatementOperationCodeFixProvider.ExpandKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(comparison)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

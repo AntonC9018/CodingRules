@@ -179,6 +179,28 @@ public sealed class RepeatedFormattingAnalyzerTests : AnalyzerPolicyTests<Repeat
             .RunAsync();
     }
 
+    [Fact]
+    public async Task IntraMethodPragmaDoesNotSuppressLaterMatch()
+    {
+        var third = TestSpan.Create("a.ToString(\"o\", null)");
+        await Analyzers.For<RepeatedFormattingAnalyzer>()
+            .WithSource($$"""
+                class C
+                {
+                    void M(System.DateTime a)
+                    {
+                        _ = a.ToString("o", null);
+                #pragma warning disable CR1300
+                        _ = a.ToString("o", null);
+                #pragma warning restore CR1300
+                        _ = {{third}};
+                    }
+                }
+                """)
+            .ExpectDiagnostic(Rule, third)
+            .RunAsync();
+    }
+
     protected override PolicyFinding Finding(string typeName)
     {
         var repeated = TestSpan.Create("a.ToString(\"o\", null)");

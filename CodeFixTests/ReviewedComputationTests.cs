@@ -1,6 +1,3 @@
-using System.Text.RegularExpressions;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -26,8 +23,6 @@ public sealed class ReviewedComputationTests
             static Exception StreamingFailure(Exception inner) => inner;
             static string ResolvePath(string path) => Path.GetFullPath(path);
         """;
-
-    private static readonly Regex MarkerSegment = new(@"(?<id>CR[0-9]{4}): (?<text>[^|]+)");
 
     public static TheoryData<string, string, string[]> Cases => new()
     {
@@ -110,7 +105,7 @@ public sealed class ReviewedComputationTests
             .WithAdditionalAnalyzers(new InlineConditionAnalyzer())
             .WithAdditionalCodeFixes(new InlineConditionCodeFixProvider())
             .WithSource(raw.Mark(lookup))
-            .ExpectDiagnostics(ReadMarkers(raw));
+            .ExpectDiagnostics(FindingMarkers.Read(raw));
 
         await test
             .Fix(StatementOperationAnalyzer.ConditionalRule, StatementOperationCodeFixProvider.ExpandKey).OnEach()
@@ -191,28 +186,5 @@ public sealed class ReviewedComputationTests
         await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
             .WithSource(source)
             .RunAsync();
-    }
-
-    private static IEnumerable<DiagnosticResult> ReadMarkers(string source)
-    {
-        var lines = source.ReplaceLineEndings("\n").Split('\n');
-        for (var index = 0; index < lines.Length; index++)
-        {
-            var commentIndex = lines[index].IndexOf("// ", StringComparison.Ordinal);
-            if (commentIndex < 0)
-            {
-                continue;
-            }
-
-            var code = lines[index][..commentIndex];
-            foreach (Match match in MarkerSegment.Matches(lines[index][(commentIndex + 3)..]))
-            {
-                var text = match.Groups["text"].Value.Trim();
-                var column = code.IndexOf(text, StringComparison.Ordinal);
-                yield return new DiagnosticResult(match.Groups["id"].Value, DiagnosticSeverity.Warning)
-                    .WithOptions(DiagnosticOptions.IgnoreAdditionalLocations)
-                    .WithLocation(index + 1, column + 1);
-            }
-        }
     }
 }

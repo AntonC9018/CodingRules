@@ -81,10 +81,8 @@ public sealed class ReviewedComputationRuntimeTests
         Assert.Contains(" = provider.GetService(", outcome.Text);
     }
 
-    [Theory]
-    [InlineData(StatementOperationCodeFixProvider.ExtractKey)]
-    [InlineData(StatementOperationCodeFixProvider.ExpandKey)]
-    public async Task ConditionalPipelinesKeepLazyEnumerationAndExceptions(string key)
+    [Fact]
+    public async Task ConditionalPipelinesKeepLazyEnumerationAndExceptions()
     {
         const string source = """
             using System;
@@ -118,12 +116,12 @@ public sealed class ReviewedComputationRuntimeTests
             }
             """;
 
-        _ = key;
         await Fixes.StatementOperations()
             .WithSource(source)
             .ExpectOutput("enumerate;enumerate;enumerate;failure;defaults/key:profiles/user/key")
             .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule)
-            .Fix(StatementOperationAnalyzer.ConditionalRule).OnEach()
+            .ExpectFixes(StatementOperationAnalyzer.ConditionalRule, null, StatementOperationCodeFixProvider.ExpandKey)
+            .Fix(StatementOperationAnalyzer.ConditionalRule, StatementOperationCodeFixProvider.ExpandKey).OnEach()
             .ExpectCompiles()
             .ExpectSameOutput()
             .ExpectNoDiagnostics()

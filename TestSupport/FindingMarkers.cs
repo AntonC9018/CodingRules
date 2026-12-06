@@ -10,7 +10,7 @@ namespace CodingRules;
 /// </summary>
 internal static class FindingMarkers
 {
-    private static readonly Regex Marker = new("// (?<id>CR[0-9]{4}): (?<text>.+)$");
+    private static readonly Regex MarkerSegment = new(@"(?<id>CR[0-9]{4}): (?<text>[^|]+)");
 
     /// <summary>Expects each finding to start at the given text of its line, in the main source.</summary>
     public static IEnumerable<DiagnosticResult> Read(string source)
@@ -18,17 +18,22 @@ internal static class FindingMarkers
         var lines = source.ReplaceLineEndings("\n").Split('\n');
         for (var index = 0; index < lines.Length; index++)
         {
-            var marker = Marker.Match(lines[index]);
-            if (marker.Success)
+            var commentIndex = lines[index].IndexOf("// ", StringComparison.Ordinal);
+            if (commentIndex < 0)
             {
-                yield return CreateResult(lines[index], index + 1, marker);
+                continue;
+            }
+
+            var code = lines[index][..commentIndex];
+            foreach (Match marker in MarkerSegment.Matches(lines[index][(commentIndex + 3)..]))
+            {
+                yield return CreateResult(code, index + 1, marker);
             }
         }
     }
 
-    private static DiagnosticResult CreateResult(string line, int lineNumber, Match marker)
+    private static DiagnosticResult CreateResult(string code, int lineNumber, Match marker)
     {
-        var code = line[..marker.Index];
         var text = marker.Groups["text"].Value.Trim();
         var column = code.IndexOf(text, StringComparison.Ordinal);
         if (column < 0)

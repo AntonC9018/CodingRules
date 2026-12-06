@@ -1,14 +1,10 @@
-using System.Collections.Immutable;
-using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Testing;
-using Microsoft.CodeAnalysis.Text;
 using Roslynator.CSharp.Analysis;
 using Roslynator.Formatting.CodeFixes.CSharp;
 using Roslynator.Formatting.CSharp;
@@ -66,7 +62,11 @@ public sealed partial class FormattingReuseTests
     {
         Assert.Equal(new Version(4, 10, 0, 0), typeof(Compilation).Assembly.GetName().Version);
         var config = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CodingRules.globalconfig"));
-        var assemblies = Selected.Take(2).Select(analyzer => analyzer.GetType().Assembly);
+        var assemblies = new[]
+        {
+            typeof(AccessorListAnalyzer).Assembly,
+            typeof(UseBlockBodyOrExpressionBodyAnalyzer).Assembly,
+        };
         foreach (var assembly in assemblies)
         {
             var analyzers = assembly.GetTypes().Where(type => !type.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(type));
@@ -641,63 +641,5 @@ public sealed partial class FormattingReuseTests
         await FormattingAnalyzers("dotnet_diagnostic.RCS0042.severity = none\n")
             .WithSource(source)
             .RunAsync();
-    }
-
-    // Shared with ChoppedArgumentLayoutTests and InitializerCallFormattingTests until they are migrated.
-    private static readonly ImmutableArray<DiagnosticAnalyzer> Selected = ImmutableArray.Create<DiagnosticAnalyzer>(
-        new AccessorListAnalyzer(), new UseBlockBodyOrExpressionBodyAnalyzer(), new LeadingBooleanOperatorAnalyzer(),
-        new UnsafeExpressionBodySuppressor(), new InitializerCallLayoutAnalyzer());
-
-    private static Document Document(string source, string? config = null)
-    {
-        var document = StatementOperationTestFixture.Document(source, config);
-        var globalConfig = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CodingRules.globalconfig"));
-        return document.Project.AddAnalyzerConfigDocument("CodingRules.globalconfig", SourceText.From(globalConfig),
-            filePath: "/CodingRules.globalconfig").Project.GetDocument(document.Id)!;
-    }
-
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(Document document, bool includeSafetySuppressor = true)
-    {
-        var compilation = await document.Project.GetCompilationAsync();
-        var analyzers = includeSafetySuppressor ? Selected
-            : Selected.Where(analyzer => analyzer is not DiagnosticSuppressor).ToImmutableArray();
-        var diagnostics = await compilation!.WithAnalyzers(analyzers, document.Project.AnalyzerOptions).GetAnalyzerDiagnosticsAsync();
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
-        return diagnostics.Where(diagnostic => !diagnostic.IsSuppressed)
-            .OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start).ToImmutableArray();
-    }
-
-    private static async Task<Document> Fix(Document document, Diagnostic diagnostic)
-    {
-        CodeFixProvider provider = diagnostic.Id switch
-        {
-            "RCS0042" => new AccessorListCodeFixProvider(),
-            "RCS1016" => new ExpressionBodyCodeFixProvider(),
-            "CR0800" => new LeadingBooleanOperatorCodeFixProvider(),
-            "CR0801" or "CR0802" or "CR0806" => new InitializerCallLayoutCodeFixProvider(),
-            _ => throw new InvalidOperationException(diagnostic.Id),
-        };
-        Assert.NotNull(provider.GetType().GetCustomAttribute<ExportCodeFixProviderAttribute>());
-        Assert.NotNull(provider.GetFixAllProvider());
-        var actions = new List<CodeAction>();
-        await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic,
-            (action, _) => actions.Add(action), CancellationToken.None));
-        var action = Assert.Single(actions);
-        var operations = await action.GetOperationsAsync(CancellationToken.None);
-        var operation = Assert.Single(operations.OfType<ApplyChangesOperation>());
-        var changed = operation.ChangedSolution.GetDocument(document.Id)!;
-        await StatementOperationTestFixture.Compiles(changed);
-        return changed;
-    }
-
-    private static async Task<Document> FixAll(Document document)
-    {
-        for (var pass = 0; pass < 30; pass++)
-        {
-            var diagnostics = await Diagnostics(document);
-            if (diagnostics.IsEmpty) return document;
-            document = await Fix(document, diagnostics[0]);
-        }
-        throw new InvalidOperationException("Formatting fixes failed to converge.");
     }
 }

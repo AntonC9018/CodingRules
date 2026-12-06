@@ -648,15 +648,4 @@ public sealed partial class FormattingReuseTests
         var repeated = await Formatter.FormatAsync(formatted);
         Assert.Equal(formattedText, (await repeated.GetTextAsync()).ToString());
     }
-
-    private static async Task AssertStableLayout(Document original, Document changed)
-    {
-        var before = (await original.GetSyntaxRootAsync())!.DescendantTokens().Select(token => (token.RawKind, token.Text));
-        var after = (await changed.GetSyntaxRootAsync())!.DescendantTokens().Select(token => (token.RawKind, token.Text));
-        Assert.Equal(before, after);
-        await StatementOperationTestFixture.Compiles(await StatementOperationTestFixture.Reparse(changed));
-        Assert.Empty(await Diagnostics(changed));
-        var repeated = await Formatter.FormatAsync(await FixAll(changed));
-        Assert.Equal((await changed.GetTextAsync()).ToString(), (await repeated.GetTextAsync()).ToString());
-    }
 }

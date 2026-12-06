@@ -1,7 +1,7 @@
-using System.Linq;
-using System.Threading.Tasks;
+using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -20,15 +20,16 @@ public sealed class SpanRuntimeTests
     [InlineData("TrimEnd", "ReversedNotEqual")]
     public async Task UnicodeUtf16AndCultureResultsMatchOriginal(string trim, string inspection)
     {
+        var trimSpan = TestSpan.Create("text." + trim + "()");
         var expression = inspection switch
         {
-            "Length" => "text." + trim + "().Length",
-            "Equal" => "text." + trim + "() == \"I\\0\\ud800\"",
-            "NotEqual" => "text." + trim + "() != \"I\\0\\ud800\"",
-            "Reversed" => "\"I\\0\\ud800\" == text." + trim + "()",
-            _ => "\"I\\0\\ud800\" != text." + trim + "()",
+            "Length" => trimSpan + ".Length",
+            "Equal" => trimSpan + " == \"I\\0\\ud800\"",
+            "NotEqual" => trimSpan + " != \"I\\0\\ud800\"",
+            "Reversed" => "\"I\\0\\ud800\" == " + trimSpan,
+            _ => "\"I\\0\\ud800\" != " + trimSpan,
         };
-        var document = SpanTestFixture.Document($$"""
+        var source = $$"""
             using System;
             using System.Globalization;
             public class C {
@@ -44,11 +45,16 @@ public sealed class SpanRuntimeTests
                     } finally { CultureInfo.CurrentCulture = original; }
                 }
             }
-            """);
-        var expected = await StatementOperationTestFixture.Run(document);
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed));
+            """;
+
+        await Fixes.Spans()
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trimSpan)
+            .Fix(SpanTextAnalyzer.Rule).On(trimSpan)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Theory]
@@ -57,25 +63,36 @@ public sealed class SpanRuntimeTests
     [InlineData("throw new InvalidOperationException()", "receiver;InvalidOperationException")]
     public async Task ReceiverRunsOnceAndNullThrowsBeforeLaterOperand(string value, string expected)
     {
-        var document = SpanTestFixture.Document($$"""
+        var trim = TestSpan.Create("Receiver().Trim()");
+        var source = $$"""
             using System;
             public class C {
                 static string log = "";
                 static string Receiver() { log += "receiver;"; {{(value.StartsWith("throw") ? value : "return " + value)}}; }
                 static int Later() { log += "later;"; return 1; }
-                static bool Inspect() => Receiver().Trim().Length == Later();
+                static bool Inspect() => {{trim}}.Length == Later();
                 public static string Run() { log = ""; try { var value = Inspect(); return log + value; } catch (Exception e) { return log + e.GetType().Name; } }
             }
-            """);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
+            """;
+
+        await Fixes.Spans()
+            .WithSource(source)
+            .ExpectOutput(expected)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Fact]
     public async Task LazyBranchesLoopReevaluationGetterAndIndexRemainAtSelectedSite()
     {
-        var document = SpanTestFixture.Document("""
+        var first = TestSpan.Create("Value.Trim()");
+        var second = TestSpan.Create("Value.Trim()");
+        var third = TestSpan.Create("values[Index].Trim()");
+        var source = $$"""
             public class C {
                 static int calls;
                 static string Value { get { calls++; return " a "; } }
@@ -84,35 +101,51 @@ public sealed class SpanRuntimeTests
                 public static string Run() {
                     calls = 0;
                     bool prefix = false;
-                    if (prefix && Value.Trim() == "a") calls += 100;
-                    var unused = prefix ? Value.Trim().Length : 0;
+                    if (prefix && {{first}} == "a") calls += 100;
+                    var unused = prefix ? {{second}}.Length : 0;
                     var total = 0;
-                    for (int i = 0; i < 3; i++) total += values[Index].Trim().Length;
+                    for (int i = 0; i < 3; i++) total += {{third}}.Length;
                     return calls + ":" + total + ":" + unused;
                 }
             }
-            """);
-        Assert.Equal("3:3:0", await StatementOperationTestFixture.Run(document));
-        Assert.Equal(3, (await SpanTestFixture.Diagnostics(document)).Length);
-        while (!(await SpanTestFixture.Diagnostics(document)).IsEmpty) document = await SpanTestFixture.Fix(document);
-        Assert.Equal("3:3:0", await StatementOperationTestFixture.Run(document));
+            """;
+
+        await Fixes.Spans()
+            .WithSource(source)
+            .ExpectOutput("3:3:0")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, first)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, second)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, third)
+            .Fix(SpanTextAnalyzer.Rule).On(first, second, third)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Fact]
     public async Task AwaitedReceiverRemainsInCallerAndSpanStaysInSynchronousHelper()
     {
-        var document = SpanTestFixture.Document("""
+        var trim = TestSpan.Create("(await Read()).Trim()");
+        var source = $$"""
             public class C {
                 static async System.Threading.Tasks.Task<string> Read() { await System.Threading.Tasks.Task.Yield(); return " a "; }
-                static async System.Threading.Tasks.Task<int> Inspect() { var result = (await Read()).Trim().Length; await System.Threading.Tasks.Task.Yield(); return result; }
+                static async System.Threading.Tasks.Task<int> Inspect() { var result = {{trim}}.Length; await System.Threading.Tasks.Task.Yield(); return result; }
                 public static string Run() => Inspect().GetAwaiter().GetResult().ToString();
             }
-            """);
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Equal("1", await StatementOperationTestFixture.Run(changed));
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("InspectTextLength((await Read()))", text);
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed, all: true));
+            """;
+
+        var outcome = await Fixes.Spans()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfSpans())
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectOutput("1")
+            .RunAsync();
+
+        Assert.Contains("InspectTextLength((await Read()))", outcome.Text);
     }
 
     [Theory]
@@ -120,20 +153,53 @@ public sealed class SpanRuntimeTests
     [InlineData(false)]
     public async Task NullableAnnotationsAndRuntimeNullArePreserved(bool nullable)
     {
-        var document = SpanTestFixture.Document("public class C { static int Inspect(string" + (nullable ? "?" : "") + " text) { if (text == null) text = null!; return text!.Trim().Length; } public static string Run() { try { var result = Inspect(null!); return result.ToString(); } catch (System.NullReferenceException) { return \"NRE\"; } } }");
-        if (!nullable) document = document.Project.WithCompilationOptions(new CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary,
-            nullableContextOptions: NullableContextOptions.Disable)).GetDocument(document.Id)!;
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Equal("NRE", await StatementOperationTestFixture.Run(changed));
+        var project = nullable
+            ? Projects.CSharp12
+            : Projects.CSharp12.WithNullable(NullableContextOptions.Disable);
+        var trim = TestSpan.Create("text!.Trim()");
+        var source = $$"""
+            public class C
+            {
+                static int Inspect(string{{(nullable ? "?" : "")}} text)
+                {
+                    if (text == null) text = null!;
+                    return {{trim}}.Length;
+                }
+
+                public static string Run()
+                {
+                    try
+                    {
+                        var result = Inspect(null!);
+                        return result.ToString();
+                    }
+                    catch (System.NullReferenceException)
+                    {
+                        return "NRE";
+                    }
+                }
+            }
+            """;
+
+        await Fixes.Spans()
+            .InProject(project)
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectOutput("NRE")
+            .RunAsync();
     }
 
     [Fact]
     public async Task WarmedPaddedStringInspectionEliminatesSelectedTrimAllocation()
     {
-        var document = SpanTestFixture.Document("""
+        var trim = TestSpan.Create("text.Trim()");
+        var source = $$"""
             using System;
             public class C {
-                static int Inspect(string text) => text.Trim().Length;
+                static int Inspect(string text) => {{trim}}.Length;
                 public static string Run() {
                     var text = "  a padded string for allocation measurement  ";
                     long checksum = 0;
@@ -144,16 +210,46 @@ public sealed class SpanRuntimeTests
                     return allocated + ":" + checksum;
                 }
             }
-            """);
-        var original = (await StatementOperationTestFixture.Run(document)).Split(':');
-        var changed = await SpanTestFixture.Fix(document);
-        var fixedResult = (await StatementOperationTestFixture.Run(changed)).Split(':');
+            """;
+
+        var test = Fixes.Spans()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim);
+
+        var originalOutcome = await test.RunAsync();
+        var fixedOutcome = await test
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var original = (await RunAsync(originalOutcome.Document)).Split(':');
+        var fixedResult = (await RunAsync(fixedOutcome.Document)).Split(':');
         Assert.Equal(original[1], fixedResult[1]);
         Assert.True(long.Parse(original[0]) > 20000);
         Assert.Equal(0, long.Parse(fixedResult[0]));
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.DoesNotContain("Trim()", text);
-        Assert.DoesNotContain("ToString", text);
-        Assert.DoesNotContain("=>", text);
+        Assert.DoesNotContain("Trim()", fixedOutcome.Text);
+        Assert.DoesNotContain("ToString", fixedOutcome.Text);
+        Assert.DoesNotContain("=>", fixedOutcome.Text);
+    }
+
+    private static async Task<string> RunAsync(Document document)
+    {
+        var compilation = (await document.Project.GetCompilationAsync())!;
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        stream.Position = 0;
+        var context = new AssemblyLoadContext(Guid.NewGuid().ToString(), isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromStream(stream);
+            return (string)assembly.GetType("C")!.GetMethod("Run", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, null)!;
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 }

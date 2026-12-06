@@ -1,7 +1,4 @@
-using System;
-using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -27,31 +24,34 @@ public sealed class ReviewedComputationTests
             static string ResolvePath(string path) => Path.GetFullPath(path);
         """;
 
-    public static TheoryData<string, string> Cases => new()
+    public static TheoryData<string, string, string[]> Cases => new()
     {
-        { "static Exception M(string[] outcomes, Exception inner) => new CalendarStreamingException(new Result(outcomes.Any(x => x == \"completed\") ? 6 : 1, [\"Output streaming failed.\"], false), inner);", "CR0301" },
-        { "static object M<T>(Node node, JsonObject action) => node.GetOrAdd(new NodeDataKey<T>(new(action[\"key\"]!.GetValue<string>().Split('.')[0])));", "CR0300" },
-        { "static string[] M(string? profile, string[] parts) { var path = profile is null ? new[] { \"defaults\" }.Concat(parts).ToArray() : new[] { \"profiles\", profile }.Concat(parts).ToArray(); return path; }", "CR0301" },
-        { "static bool M(IServiceProvider provider, Type value, int length) { if (length != 0 && provider.GetService(typeof(IKeyEqualityComparer<>).MakeGenericType(value.GetGenericArguments()[0])) is null) { return false; } return true; }", "CR0300" },
+        { "static Exception M(string[] outcomes, Exception inner) => new CalendarStreamingException(new Result(outcomes.Any(x => x == \"completed\") ? 6 : 1, [\"Output streaming failed.\"], false), inner);", "CR0301", [StatementOperationCodeFixProvider.ExpandKey] },
+        { "static object M<T>(Node node, JsonObject action) => node.GetOrAdd(new NodeDataKey<T>(new(action[\"key\"]!.GetValue<string>().Split('.')[0])));", "CR0300", [StatementOperationCodeFixProvider.ExpandKey, StatementOperationCodeFixProvider.ExtractKey] },
+        { "static string[] M(string? profile, string[] parts) { var path = profile is null ? new[] { \"defaults\" }.Concat(parts).ToArray() : new[] { \"profiles\", profile }.Concat(parts).ToArray(); return path; }", "CR0301", [StatementOperationCodeFixProvider.ExpandKey] },
+        { "static bool M(IServiceProvider provider, Type value, int length) { if (length != 0 && provider.GetService(typeof(IKeyEqualityComparer<>).MakeGenericType(value.GetGenericArguments()[0])) is null) { return false; } return true; }", "CR0300", [StatementOperationCodeFixProvider.ExtractKey] },
     };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task PinnedNonMessageComputationsHaveSavedFixes(string member, string id)
+    public async Task PinnedNonMessageComputationsHaveSavedFixes(string member, string id, string[] keys)
     {
-        var document = StatementOperationTestFixture.Document(Prelude + member + "}");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal(id, diagnostic.Id);
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
+        var rule = id == "CR0301"
+            ? StatementOperationAnalyzer.ConditionalRule
+            : StatementOperationAnalyzer.NestedRule;
+        var test = Fixes.StatementOperations()
+            .WithSource(Prelude + member + "}")
+            .ExpectCompiles()
+            .ExpectDiagnostic(rule)
+            .ExpectFixes(rule, null, keys);
+
+        foreach (var key in keys)
         {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(changed);
-            for (var pass = 0; pass < 5 && (await StatementOperationTestFixture.Diagnostics(changed)).Length != 0; pass++)
-                changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(changed, action.EquivalenceKey!));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+            await test
+                .Fix(rule, key).OnEach()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .RunAsync();
         }
     }
 
@@ -66,9 +66,9 @@ public sealed class ReviewedComputationTests
     [InlineData("static Type[] M(Type value) { var arguments = value.GetGenericArguments(); return arguments; }")]
     public async Task SimpleNamedValuesAndLinearPipelinesRemainAccepted(string member)
     {
-        var document = StatementOperationTestFixture.Document(Prelude + member + "}");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(Prelude + member + "}")
+            .RunAsync();
     }
 
     [Fact]
@@ -90,57 +90,44 @@ public sealed class ReviewedComputationTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
     public async Task SharedPackagedFindingsHaveExactLocationsAndRuntimeSafeActions()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Computations", "Findings.cs"));
-        var document = StatementOperationTestFixture.Document(source);
-        var before = await StatementOperationTestFixture.Run(document);
-        var diagnostics = await StatementOperationTestFixture.Diagnostics(document);
-        Assert.Equal(4, diagnostics.Length);
-        var conditions = await InlineConditionTestFixture.Diagnostics(document);
-        Assert.Equal("CR0203", Assert.Single(conditions).Id);
-        foreach (var diagnostic in diagnostics.Concat(conditions))
-        {
-            var position = diagnostic.Location.GetLineSpan().StartLinePosition;
-            var line = (await document.GetTextAsync()).Lines[position.Line].ToString();
-            var marker = line.Split("// ")[1].Split('|').Select(value => value.Trim())
-                .Single(value => value.StartsWith(diagnostic.Id + ":", StringComparison.Ordinal));
-            var anchor = marker[(diagnostic.Id.Length + 2)..];
-            Assert.Equal(line.IndexOf(anchor, StringComparison.Ordinal), position.Character);
-            var actions = diagnostic.Id == "CR0203"
-                ? await InlineConditionTestFixture.Actions(document, diagnostic)
-                : await StatementOperationTestFixture.Actions(document, diagnostic);
-            Assert.NotEmpty(actions);
-            foreach (var action in actions)
-            {
-                var operation = Assert.Single((await action.GetOperationsAsync(default))
-                    .OfType<Microsoft.CodeAnalysis.CodeActions.ApplyChangesOperation>());
-                var changed = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-                Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
-            }
-        }
-        var fixedDocument = await ReviewedComputationRuntimeTests.FixOperations(document, StatementOperationCodeFixProvider.ExtractKey);
-        fixedDocument = await InlineConditionTestFixture.Reparse(await InlineConditionTestFixture.Fix(fixedDocument,
-            InlineConditionCodeFixProvider.ExtractKey));
-        Assert.Equal(before, await StatementOperationTestFixture.Run(fixedDocument));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(fixedDocument));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(fixedDocument));
+        var raw = ConsumerFixture.Read("Computations", "Findings.cs");
+        var lookup = TestSpan.Create("new NodeDataKey<T>(new(action[\"key\"]!.GetValue<string>().Split('.')[0]))");
+        var test = Fixes.StatementOperations()
+            .WithAdditionalAnalyzers(new InlineConditionAnalyzer())
+            .WithAdditionalCodeFixes(new InlineConditionCodeFixProvider())
+            .WithSource(raw.Mark(lookup))
+            .ExpectDiagnostics(FindingMarkers.Read(raw));
+
+        await test
+            .Fix(StatementOperationAnalyzer.ConditionalRule, StatementOperationCodeFixProvider.ExpandKey).OnEach()
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnEach()
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).OnSingle()
+            .ExpectSameOutput()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(lookup)
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Fact]
     public async Task SharedPackagedAcceptedCasesRemainSilent()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Computations", "Accepted.cs"));
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithAdditionalAnalyzers(new InlineConditionAnalyzer())
+            .WithSource(ConsumerFixture.Read("Computations", "Accepted.cs"))
+            .RunAsync();
     }
 
     [Theory]
@@ -150,9 +137,10 @@ public sealed class ReviewedComputationTests
     {
         var source = "using System; using System.Linq; class C { static int[] M(bool flag, ReadOnlySpan<int> span, int[] parts) { var path = "
             + condition + " ? new[] { 1 }.Concat(parts).ToArray() : new[] { 2 }.Concat(parts).ToArray(); return path; } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -161,10 +149,15 @@ public sealed class ReviewedComputationTests
     [InlineData("#pragma warning disable CR0301\n", null)]
     public async Task NewConditionalCoverageHonorsGeneratedCodeAndConfiguration(string prefix, string? config)
     {
-        var document = StatementOperationTestFixture.Document(prefix
-            + "using System.Linq; class C { static int[] M(bool flag, int[] parts) => flag ? new[] { 1 }.Concat(parts).ToArray() : new[] { 2 }.Concat(parts).ToArray(); }", config);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        var test = Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(prefix
+                + "using System.Linq; class C { static int[] M(bool flag, int[] parts) => flag ? new[] { 1 }.Concat(parts).ToArray() : new[] { 2 }.Concat(parts).ToArray(); }");
+        if (config is not null)
+        {
+            test = test.WithEditorConfig(config);
+        }
+
+        await test.RunAsync();
     }
 
     [Theory]
@@ -172,10 +165,10 @@ public sealed class ReviewedComputationTests
     [InlineData("namespace System { interface IServiceProvider { object? GetService(Type type); } } class Provider : System.IServiceProvider { public object? GetService(System.Type type) => null; }")]
     public async Task UncataloguedServiceMethodsRemainAccepted(string declarations)
     {
-        var document = InlineConditionTestFixture.Document(declarations
-            + " class C { static bool M(Provider provider, System.Type type) { if (provider.GetService(type) is null) return false; return true; } }");
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyzers.For<InlineConditionAnalyzer>(Projects.CSharp12)
+            .WithSource(declarations
+                + " class C { static bool M(Provider provider, System.Type type) { if (provider.GetService(type) is null) return false; return true; } }")
+            .RunAsync();
     }
 
     [Fact]
@@ -189,8 +182,9 @@ public sealed class ReviewedComputationTests
                 static int M(System.Type type) => Use(type.GetGenericArguments());
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 }

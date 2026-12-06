@@ -1,4 +1,3 @@
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -6,29 +5,43 @@ namespace CodingRules;
 public sealed class StatementOperationNullableSuppressionTests
 {
     [Theory]
-    [InlineData("null", "\"target\"")]
-    [InlineData("\"source\"", "null")]
-    public async Task ConditionalNameofExceptionArgumentsKeepBindingAndRuntime(string source, string target)
+    [InlineData("null", "\"target\"", StatementOperationCodeFixProvider.ExtractKey, StatementOperationCodeFixProvider.ExpandKey)]
+    [InlineData("\"source\"", "null", StatementOperationCodeFixProvider.ExpandKey)]
+    public async Task ConditionalNameofExceptionArgumentsKeepBindingAndRuntime(string source, string target, params string[] keys)
     {
-        var document = StatementOperationTestFixture.Document("""
-            class C {
-                public static string Run() {
+        var code = """
+            class C
+            {
+                public static string Run()
+                {
                     string? from = SOURCE;
                     string? to = TARGET;
-                    try { throw new System.ArgumentNullException(from == null ? nameof(from) : nameof(to)); }
-                    catch (System.ArgumentNullException error) { return error.ParamName!; }
+                    try
+                    {
+                        throw new System.ArgumentNullException(from == null ? nameof(from) : nameof(to));
+                    }
+                    catch (System.ArgumentNullException error)
+                    {
+                        return error.ParamName!;
+                    }
                 }
             }
-            """.Replace("SOURCE", source).Replace("TARGET", target));
-        var before = await StatementOperationTestFixture.Run(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
+            """.Replace("SOURCE", source).Replace("TARGET", target);
+
+        var test = Fixes.StatementOperations()
+            .WithSource(code)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule)
+            .ExpectFixes(StatementOperationAnalyzer.ConditionalRule, span: null, keys);
+
+        foreach (var key in keys)
         {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+            await test
+                .Fix(StatementOperationAnalyzer.ConditionalRule, key).OnSingle()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectSameOutput()
+                .RunAsync();
         }
     }
 
@@ -37,7 +50,7 @@ public sealed class StatementOperationNullableSuppressionTests
     [InlineData("null")]
     public async Task SuppressedNullableCallHasSavedBehaviorPreservingActions(string input)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var code = """
             class C
             {
                 static string Use(string first, string second) => first + second;
@@ -46,17 +59,20 @@ public sealed class StatementOperationNullableSuppressionTests
                     return Use("prefix:", System.IO.Path.GetDirectoryName(INPUT)!);
                 }
             }
-            """.Replace("INPUT", input));
-        var original = await StatementOperationTestFixture.Run(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Contains(actions, action => action.EquivalenceKey == StatementOperationCodeFixProvider.ExtractKey);
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(
-                await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            Assert.Equal(original, await StatementOperationTestFixture.Run(changed));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+            """.Replace("INPUT", input);
+
+        await Fixes.StatementOperations()
+            .WithSource(code)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                span: null,
+                StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

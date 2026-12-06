@@ -1,5 +1,5 @@
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -19,10 +19,7 @@ public sealed class PipelineReviewRegressionTests
     {
         var source = Prelude + "sealed class Box{public string Text;public Box(object value,[CallerArgumentExpression(\"value\")]string text=\"\"){Text=text;}}"
             + "static string Inspect(object value,[CallerArgumentExpression(\"value\")]string text=\"\")=>text;public static string Run()=>" + expression + ";}";
-        var document = PipelineTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
-        Assert.Equal(await StatementOperationTestFixture.Run(document), await StatementOperationTestFixture.Run(await StatementOperationTestFixture.Reparse(document)));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(source).RunAsync();
     }
 
     [Theory]
@@ -32,9 +29,7 @@ public sealed class PipelineReviewRegressionTests
     {
         var source = Prelude + "static int Line([CallerLineNumber]int line=0)=>line;sealed class Box{public int Line;public Box([CallerLineNumber]int line=0){Line=line;}}"
             + "public static string Run(){\nvar p=new[]{1}.Select(x=>F(F(F(x)))+1);\n" + completion + "\n}}";
-        var document = PipelineTestFixture.Document(source);
-        Assert.Equal("3", await StatementOperationTestFixture.Run(document));
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(source).ExpectOutput("3").RunAsync();
     }
 
     [Theory]
@@ -42,9 +37,10 @@ public sealed class PipelineReviewRegressionTests
     [InlineData("new Box{Value=F(F(x))}", "class Base{public required int Value{get;set;}}sealed class Box:Base{}")]
     public async Task RequiredMemberAggregateIsAnIndividualSilentOmission(string expression, string members)
     {
-        var document = PipelineTestFixture.Document(Prelude + members + "public static string Run()=>new[]{1}.Select(x=>" + expression + ").Single().Value.ToString();}");
-        Assert.Equal("1", await StatementOperationTestFixture.Run(document));
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(Prelude + members + "public static string Run()=>new[]{1}.Select(x=>" + expression + ").Single().Value.ToString();}")
+            .ExpectOutput("1")
+            .RunAsync();
     }
 
     [Theory]
@@ -53,8 +49,10 @@ public sealed class PipelineReviewRegressionTests
     [InlineData("var p=new[]{new{Id=1}}.ToLookup(x=>x.Id);return p.Single().Single().Id.ToString();", "")]
     public async Task NestedAndAnonymousMaterializersHaveSavedSafeActions(string body, string members)
     {
-        var document = PipelineTestFixture.Document(Prelude + members + "public static string Run(){" + body + "}}");
-        await SavedSame(document, PipelineCodeFixProvider.SelectorsKey, "CR0402");
+        await FixSafely(
+            Prelude + members + "public static string Run(){" + body + "}}",
+            PipelineAnalyzer.SelectorsRule,
+            PipelineCodeFixProvider.SelectorsKey);
     }
 
     [Theory]
@@ -63,12 +61,9 @@ public sealed class PipelineReviewRegressionTests
     [InlineData("new C();return \"ok\";", "C()=>new[]{1}.Select(x=>{var a=F(x);var b=F(a);return b;});")]
     public async Task BlockLambdasInEscapedAndVoidContextsAreAccepted(string body, string members)
     {
-        var document = PipelineTestFixture.Document(Prelude + members + "public static string Run(){" + body + "}}");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
-        var before = await StatementOperationTestFixture.Run(document);
-        var reparsed = await StatementOperationTestFixture.Reparse(document);
-        Assert.Equal(before, await StatementOperationTestFixture.Run(reparsed));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(Prelude + members + "public static string Run(){" + body + "}}")
+            .RunAsync();
     }
 
     [Theory]
@@ -76,10 +71,12 @@ public sealed class PipelineReviewRegressionTests
     [InlineData(PipelineCodeFixProvider.BlockKey)]
     public async Task InitializerFixDoesNotFormatUnrelatedCallerText(string key)
     {
-        var document = PipelineTestFixture.Document(Prelude + "static object p=new[]{1}.Select(x=>F(F(F(x)))+1);static string Inspect(int value,[CallerArgumentExpression(\"value\")]string text=\"\")=>text;public static string Run()=>Inspect(1+2);}");
-        Assert.Equal("1+2", await StatementOperationTestFixture.Run(document));
-        var changed = await SavedSame(document, key, "CR0400");
-        Assert.Contains("Run()=>Inspect(1+2)", (await changed.GetTextAsync()).ToString());
+        var outcome = await FixSafely(
+            Prelude + "static object p=new[]{1}.Select(x=>F(F(F(x)))+1);static string Inspect(int value,[CallerArgumentExpression(\"value\")]string text=\"\")=>text;public static string Run()=>Inspect(1+2);}",
+            PipelineAnalyzer.ProjectionRule,
+            key);
+        Assert.Equal("1+2", outcome.OriginalOutput);
+        Assert.Contains("Run()=>Inspect(1+2)", outcome.Text);
     }
 
     [Theory]
@@ -87,23 +84,28 @@ public sealed class PipelineReviewRegressionTests
     [InlineData(PipelineCodeFixProvider.BlockKey)]
     public async Task ExplicitOriginalCallerDefaultsPermitStageActions(string key)
     {
-        var document = PipelineTestFixture.Document(Prelude + "sealed class Box{public string Text;public Box(object value,[CallerArgumentExpression(\"value\")]string text=\"\"){Text=text;}}static int Line([CallerLineNumber]int line=0)=>line;public static string Run(){\nvar box=new Box(new[]{1}.Select(x=>F(F(F(x)))+1),text:\"original\");\nreturn box.Text+Line(line:3);\n}}");
-        await SavedSame(document, key, "CR0400");
+        await FixSafely(
+            Prelude + "sealed class Box{public string Text;public Box(object value,[CallerArgumentExpression(\"value\")]string text=\"\"){Text=text;}}static int Line([CallerLineNumber]int line=0)=>line;public static string Run(){\nvar box=new Box(new[]{1}.Select(x=>F(F(F(x)))+1),text:\"original\");\nreturn box.Text+Line(line:3);\n}}",
+            PipelineAnalyzer.ProjectionRule,
+            key);
     }
 
     [Fact]
     public async Task EarlierCallerLineDoesNotExcludeAnUnaffectedStage()
     {
-        var document = PipelineTestFixture.Document(Prelude + "static int Line([CallerLineNumber]int line=0)=>line;public static string Run(){\nvar line=Line();\nvar p=new[]{1}.Select(x=>F(F(F(x)))+1);\nreturn line.ToString();\n}}");
-        await SavedSame(document, PipelineCodeFixProvider.ExtractKey, "CR0400");
+        await FixSafely(
+            Prelude + "static int Line([CallerLineNumber]int line=0)=>line;public static string Run(){\nvar line=Line();\nvar p=new[]{1}.Select(x=>F(F(F(x)))+1);\nreturn line.ToString();\n}}",
+            PipelineAnalyzer.ProjectionRule,
+            PipelineCodeFixProvider.ExtractKey);
     }
 
-    private static async Task<Microsoft.CodeAnalysis.Document> SavedSame(Microsoft.CodeAnalysis.Document document, string key, string id)
+    private static async Task<TestOutcome> FixSafely(string source, DiagnosticDescriptor rule, string key)
     {
-        var before = await StatementOperationTestFixture.Run(document);
-        var changed = await PipelineTestFixture.Fix(document, key, id);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(changed));
-        Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
-        return changed;
+        return await Fixes.Pipelines()
+            .WithSource(source)
+            .Fix(rule, key).OnSingle()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

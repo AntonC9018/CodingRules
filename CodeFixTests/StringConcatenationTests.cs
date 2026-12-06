@@ -1,17 +1,9 @@
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -27,7 +19,8 @@ public sealed partial class StringConcatenationTests
     [InlineData("value", "value")]
     public async Task AliasQualifiedHolesReparseWithoutRedundantParentheses(string operand, string hole)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var span = TestSpan.Create($"{operand} + \"!\"");
+        var source = """
             using Alias = N;
             namespace N { public class C { public static string Value = "value"; } }
             public class C
@@ -37,54 +30,75 @@ public sealed partial class StringConcatenationTests
                 static string Identity(string value) => value;
                 public static string Run() { string value = "value"; return OPERAND + "!"; }
             }
-            """.Replace("OPERAND", operand));
-        var expected = await StatementOperationTestFixture.Run(document);
-        Assert.Single(await Diagnostics(document));
-        document = await FixAll(document);
-        Assert.Contains("{" + hole + "}", (await document.GetTextAsync()).ToString());
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Empty(await Diagnostics(document));
+            """.Replace("OPERAND", operand).Mark(span);
+
+        var outcome = await StringConcatenations()
+            .WithSource(source)
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span)
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Contains("{" + hole + "}", outcome.Text);
     }
 
     [Fact]
     public async Task BundledRoslynatorConcatRuleDoesNotCoverA10Addition()
     {
-        var document = StatementOperationTestFixture.Document("""
-            using System.Globalization;
-            class C
-            {
-                string Identifier(int index) => "desired-" + index.ToString(CultureInfo.InvariantCulture);
-                string Lock(string file) => file + ".lock";
-                string Alternative(string file) => string.Concat(file, ".lock");
-            }
-            """, "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.RCS1267.severity = warning\n");
         var candidates = typeof(Roslynator.CSharp.Analysis.UseBlockBodyOrExpressionBodyAnalyzer).Assembly.GetTypes()
             .Where(type => !type.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(type))
             .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!)
-            .Where(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == "RCS1267")).ToImmutableArray();
+            .Where(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == "RCS1267"))
+            .ToArray();
         Assert.NotEmpty(candidates);
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostics = await compilation!.WithAnalyzers(candidates, document.Project.AnalyzerOptions).GetAnalyzerDiagnosticsAsync();
-        Assert.Equal("RCS1267", Assert.Single(diagnostics).Id);
+
+        var span = TestSpan.Create("string.Concat(file, \".lock\")");
+        await Analyzers.For<StringConcatenationAnalyzer>(Projects.Preview)
+            .WithSource($$"""
+                using System.Globalization;
+                class C
+                {
+                    string Identifier(int index) => "desired-" + index.ToString(CultureInfo.InvariantCulture);
+                    string Lock(string file) => file + ".lock";
+                    string Alternative(string file) => {{span}};
+                }
+                """)
+            .WithEditorConfig("root = true\n[*.cs]\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.RCS1267.severity = warning\n")
+            .WithAdditionalAnalyzers(candidates)
+            .ExpectDiagnostic("RCS1267", span)
+            .RunAsync();
     }
 
     [Fact]
     public async Task SharedA10FixturePreservesInvariantIdentifiersNullPathsAndBindings()
     {
-        var document = StatementOperationTestFixture.Document(Read("StringConcatenation", "Consumer.cs"), Read("StringConcatenation", ".editorconfig"));
-        var diagnostics = await Diagnostics(document);
-        Assert.Equal(2, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity));
-        Assert.Contains("\"desired-\" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)", diagnostics[0].Location.SourceTree!.GetText().ToString(diagnostics[0].Location.SourceSpan));
-        Assert.Equal("file + \".lock\"", diagnostics[1].Location.SourceTree!.GetText().ToString(diagnostics[1].Location.SourceSpan));
-        var bindings = await Bindings(document);
         const string expected = "desired--123|.lock|calendar.lock|~123";
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        document = await FixAll(document);
-        Assert.Equal(Read("Expected", "StringConcatenation.Fixed.cs.txt"), (await document.GetTextAsync()).ToString());
-        Assert.Equal(bindings, await Bindings(document));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Empty(await Diagnostics(document));
+        var test = StringConcatenations()
+            .WithSource(ConsumerFixture.Read("StringConcatenation", "Consumer.cs"))
+            .WithEditorConfig(ConsumerFixture.Read("StringConcatenation", ".editorconfig"))
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, severity: DiagnosticSeverity.Warning)
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, severity: DiagnosticSeverity.Warning)
+            .ExpectOutput(expected);
+
+        var original = await test.RunAsync();
+        Assert.Contains(
+            "\"desired-\" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)",
+            original.Diagnostics[0].Location.SourceTree!.GetText().ToString(original.Diagnostics[0].Location.SourceSpan));
+        Assert.Equal(
+            "file + \".lock\"",
+            original.Diagnostics[1].Location.SourceTree!.GetText().ToString(original.Diagnostics[1].Location.SourceSpan));
+
+        var fixedOutcome = await test
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Equal(ConsumerFixture.Read("Expected", "StringConcatenation.Fixed.cs.txt"), fixedOutcome.Text);
+        Assert.Equal(await Bindings(original.Document), await Bindings(fixedOutcome.Document));
     }
 
     [Theory]
@@ -93,14 +107,27 @@ public sealed partial class StringConcatenationTests
     [InlineData("warning", true, 0)]
     public async Task HonorsSeverityAndGeneratedCode(string severity, bool generated, int expected)
     {
-        var source = Read("StringConcatenation", "Consumer.cs");
-        if (generated) source = "// <auto-generated/>\n#nullable enable\n" + source;
-        var config = Read("StringConcatenation", ".editorconfig").Replace("CR1100.severity = warning", "CR1100.severity = " + severity);
-        var document = StatementOperationTestFixture.Document(source, config);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await Diagnostics(document);
-        Assert.Equal(expected, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
+        var source = ConsumerFixture.Read("StringConcatenation", "Consumer.cs");
+        if (generated)
+        {
+            source = "// <auto-generated/>\n#nullable enable\n" + source;
+        }
+
+        var config = ConsumerFixture.Read("StringConcatenation", ".editorconfig")
+            .Replace("CR1100.severity = warning", "CR1100.severity = " + severity);
+
+        var test = StringConcatenations()
+            .WithSource(source)
+            .WithEditorConfig(config)
+            .ExpectCompiles();
+
+        test = expected == 0
+            ? test.ExpectNoDiagnostics()
+            : test
+                .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, severity: DiagnosticSeverity.Error)
+                .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, severity: DiagnosticSeverity.Error);
+
+        await test.RunAsync();
     }
 
     [Theory]
@@ -115,30 +142,50 @@ public sealed partial class StringConcatenationTests
     [InlineData("a /* keep */ + b", "string a, string b", false)]
     public async Task LimitsFindingsToRuntimeStringOperands(string expression, string parameters, bool reported)
     {
-        var document = StatementOperationTestFixture.Document($"class C {{ object M({parameters}) => {expression}; }}");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await Diagnostics(document);
-        Assert.Equal(reported ? 1 : 0, diagnostics.Length);
-        if (reported) Assert.Empty(await Diagnostics(await FixAll(document)));
+        var source = $"class C {{ object M({parameters}) => {expression}; }}";
+        if (!reported)
+        {
+            await StringConcatenations()
+                .WithSource(source)
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .RunAsync();
+            return;
+        }
+
+        var span = TestSpan.Create(expression);
+        await StringConcatenations()
+            .WithSource(source.Mark(span))
+            .ExpectCompiles()
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span)
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task LeavesImplicitUserConversionAndPragmaSuppression()
     {
-        var document = StatementOperationTestFixture.Document("""
-            readonly struct Text { public static implicit operator string(Text value) => "converted"; }
-            class C
-            {
-                string Converted(Text value) => value + ".lock";
-            #pragma warning disable CR1100
-                string Suppressed(string file) => file + ".lock";
-            #pragma warning restore CR1100
-                string Neighbor(string file) => file + ".lock";
-            }
-            """);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Single(await Diagnostics(document));
-        Assert.Empty(await Diagnostics(await FixAll(document)));
+        var span = TestSpan.Create("file + \".lock\"");
+        await StringConcatenations()
+            .WithSource($$"""
+                readonly struct Text { public static implicit operator string(Text value) => "converted"; }
+                class C
+                {
+                    string Converted(Text value) => value + ".lock";
+                #pragma warning disable CR1100
+                    string Suppressed(string file) => file + ".lock";
+                #pragma warning restore CR1100
+                    string Neighbor(string file) => {{span}};
+                }
+                """)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span)
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -147,7 +194,7 @@ public sealed partial class StringConcatenationTests
     [InlineData("observer[file + \".lock\"]")]
     public async Task LeavesCallerArgumentExpressionObservers(string expression)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var source = """
             using System.Runtime.CompilerServices;
             class Observer
             {
@@ -159,38 +206,53 @@ public sealed partial class StringConcatenationTests
                 object M(string file, Observer observer) => EXPRESSION;
                 static string Use(string value, [CallerArgumentExpression("value")] string? source = null) => source!;
             }
-            """.Replace("EXPRESSION", expression));
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await Diagnostics(document));
+            """.Replace("EXPRESSION", expression);
+
+        await StringConcatenations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task LeavesLaterLineObserversAndCollectionInitializers()
     {
-        var document = StatementOperationTestFixture.Document("""
-            using System.Collections.Generic;
-            using System.Runtime.CompilerServices;
-            class Values : List<string> { public new void Add(string value) => base.Add(value); }
-            class C
-            {
-                Values M(string value) => new Values { value + ".lock" };
-                string N(string value) => value +
-                    ".lock";
-                int Line() => Observe();
-                static int Observe([CallerLineNumber] int line = 0) => line;
-            }
-            """);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await Diagnostics(document));
+        await StringConcatenations()
+            .WithSource("""
+                using System.Collections.Generic;
+                using System.Runtime.CompilerServices;
+                class Values : List<string> { public new void Add(string value) => base.Add(value); }
+                class C
+                {
+                    Values M(string value) => new Values { value + ".lock" };
+                    string N(string value) => value +
+                        ".lock";
+                    int Line() => Observe();
+                    static int Observe([CallerLineNumber] int line = 0) => line;
+                }
+                """)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task LeavesInvalidSyntaxAndPreInterpolationLanguage()
     {
-        Assert.Empty(await Diagnostics(StatementOperationTestFixture.Document("class C { string M(string file) => file + ; }")));
-        var document = StatementOperationTestFixture.Document("class C { string M(string file) { return file + \".lock\"; } }");
-        document = document.Project.WithParseOptions(new CSharpParseOptions(LanguageVersion.CSharp5)).GetDocument(document.Id)!;
-        Assert.Empty(await Diagnostics(document));
+        await StringConcatenations()
+            .WithSource("class C { string M(string file) => file + ; }")
+            .AllowCompilerErrors()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        await StringConcatenations()
+            .InProject(Projects.Preview
+                .WithLanguageVersion(LanguageVersion.CSharp5)
+                .WithNullable(NullableContextOptions.Disable))
+            .WithSource("class C { string M(string file) { return file + \".lock\"; } }")
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -198,7 +260,7 @@ public sealed partial class StringConcatenationTests
     [InlineData("string B(string file) => file +\n \".lock\"; Values Later() => new Values { \"observed\" };")]
     public async Task LeavesImplicitIndexerAndLaterCollectionCallerObservers(string members)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var source = """
             using System;
             using System.Collections;
             using System.Runtime.CompilerServices;
@@ -215,9 +277,13 @@ public sealed partial class StringConcatenationTests
             {
                 MEMBERS
             }
-            """.Replace("MEMBERS", members));
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await Diagnostics(document));
+            """.Replace("MEMBERS", members);
+
+        await StringConcatenations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -226,59 +292,38 @@ public sealed partial class StringConcatenationTests
     [InlineData(FixAllScope.Solution)]
     public async Task FixAllHandlesOverlappingTreesAndMultipleDocuments(FixAllScope scope)
     {
-        const string source = "partial class C { string A(string x) => x + (\"a\" + x) + Identity(x + \"b\"); static string Identity(string x) => x; }";
-        var document = StatementOperationTestFixture.Document(source);
-        var other = document.Project.AddDocument("Other.cs", "partial class C { string B(string x) => x + \"c\"; }", filePath: "/Other.cs");
-        var projectId = ProjectId.CreateNewId();
-        var documentId = DocumentId.CreateNewId(projectId);
-        var solution = other.Project.Solution.AddProject(projectId, "Other", "Other", LanguageNames.CSharp)
-            .WithProjectMetadataReferences(projectId, document.Project.MetadataReferences)
-            .WithProjectParseOptions(projectId, document.Project.ParseOptions!)
-            .WithProjectCompilationOptions(projectId, document.Project.CompilationOptions!)
-            .AddDocument(documentId, "Third.cs", source.Replace("class C", "class D"), filePath: "/Third.cs");
-        document = solution.GetDocument(document.Id)!;
-        var originalTree = await document.GetSyntaxTreeAsync();
-        Assert.Equal(2, (await Diagnostics(document)).Count(diagnostic => diagnostic.Location.SourceTree == originalTree));
-        var changed = await FixAll(document, scope);
-        foreach (var item in changed.Project.Solution.Projects.SelectMany(project => project.Documents))
+        var mainInner = TestSpan.Create("x + \"b\"");
+        var mainOuter = TestSpan.Create($"x + (\"a\" + x) + Identity({mainInner})");
+        var sameProject = TestSpan.Create("x + \"c\"");
+        var otherInner = TestSpan.Create("x + \"b\"");
+        var otherOuter = TestSpan.Create($"x + (\"a\" + x) + Identity({otherInner})");
+
+        TestSpan[] remaining = scope switch
         {
-            var included = scope == FixAllScope.Solution || item.Project.Id == document.Project.Id && (scope != FixAllScope.Document || item.Id == document.Id);
-            if (!included)
-            {
-                Assert.Equal((await solution.GetDocument(item.Id)!.GetTextAsync()).ToString(), (await item.GetTextAsync()).ToString());
-                continue;
-            }
-            var saved = await StatementOperationTestFixture.Reparse(item);
-            await StatementOperationTestFixture.Compiles(saved);
-            var tree = await saved.GetSyntaxTreeAsync();
-            Assert.DoesNotContain(await Diagnostics(saved), diagnostic => diagnostic.Location.SourceTree == tree);
-            Assert.Equal((await saved.GetTextAsync()).ToString(), (await (await FixAll(saved)).GetTextAsync()).ToString());
+            FixAllScope.Document => [sameProject, otherOuter, otherInner],
+            FixAllScope.Project => [otherOuter, otherInner],
+            _ => [],
+        };
+
+        var fixedAll = StringConcatenations()
+            .WithSource($$"""partial class C { string A(string x) => {{mainOuter}}; static string Identity(string x) => x; }""")
+            .WithAdditionalSource("Other.cs", $$"""partial class C { string B(string x) => {{sameProject}}; }""")
+            .WithAdditionalProject("Third.cs", $$"""partial class D { string A(string x) => {{otherOuter}}; static string Identity(string x) => x; }""")
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(scope)
+            .ExpectCompiles();
+
+        if (remaining.Length == 0)
+        {
+            fixedAll = fixedAll.ExpectNoDiagnostics();
         }
-    }
+        else
+        {
+            fixedAll = remaining.Aggregate(
+                fixedAll,
+                (chain, span) => chain.ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span));
+        }
 
-    private static string Read(string directory, string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, directory, name));
-
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(Document document)
-    {
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostics = await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new StringConcatenationAnalyzer()), document.Project.AnalyzerOptions).GetAnalyzerDiagnosticsAsync();
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
-        return diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start).ToImmutableArray();
-    }
-
-    private static async Task<Document> FixAll(Document document, FixAllScope scope = FixAllScope.Document)
-    {
-        var provider = new StringConcatenationCodeFixProvider();
-        Assert.NotNull(provider.GetType().GetCustomAttribute<ExportCodeFixProviderAttribute>());
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var context = new FixAllContext(document, provider, scope, DiagnosticIds.StringConcatenation,
-            provider.FixableDiagnosticIds, new DiagnosticProvider(), timeout.Token);
-        var action = await provider.GetFixAllProvider().GetFixAsync(context);
-        if (action is null) return document;
-        var operation = Assert.Single((await action.GetOperationsAsync(timeout.Token)).OfType<ApplyChangesOperation>());
-        var changed = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-        await StatementOperationTestFixture.Compiles(changed);
-        return changed;
+        await fixedAll.RunAsync();
     }
 
     private static async Task<string[]> Bindings(Document document)
@@ -286,22 +331,7 @@ public sealed partial class StringConcatenationTests
         var root = await document.GetSyntaxRootAsync();
         var model = await document.GetSemanticModelAsync();
         return root!.DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Select(call => model!.GetSymbolInfo(call).Symbol?.ToDisplayString() ?? "unresolved").ToArray();
-    }
-
-    private sealed class DiagnosticProvider : FixAllContext.DiagnosticProvider
-    {
-        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken token)
-        {
-            var tree = await document.GetSyntaxTreeAsync(token);
-            return (await Diagnostics(document)).Where(diagnostic => diagnostic.Location.SourceTree == tree);
-        }
-        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken token) => Task.FromResult(Enumerable.Empty<Diagnostic>());
-        public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken token)
-        {
-            var result = new List<Diagnostic>();
-            foreach (var document in project.Documents) result.AddRange(await GetDocumentDiagnosticsAsync(document, token));
-            return result;
-        }
+            .Select(call => model!.GetSymbolInfo(call).Symbol?.ToDisplayString() ?? "unresolved")
+            .ToArray();
     }
 }

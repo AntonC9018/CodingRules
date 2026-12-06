@@ -1,5 +1,4 @@
-using System.Linq;
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -12,6 +11,7 @@ public sealed class StatementOperationRuntimeTests
     [InlineData(false, true)]
     public async Task ReceiverAndEarlierConversionPrecedeTheSelectedProducer(bool receiverThrows, bool conversionThrows)
     {
+        var nested = TestSpan.Create("Produce(2)");
         var source = $$"""
             using System;
             using System.Collections.Generic;
@@ -39,13 +39,19 @@ public sealed class StatementOperationRuntimeTests
                 public static string Run()
                 {
                     Events.Clear();
-                    try { Receiver().Use(new Input(), Produce(2), Later()); }
+                    try { Receiver().Use(new Input(), {{nested}}, Later()); }
                     catch { Events.Add("throw"); }
                     return string.Join(",", Events);
                 }
             }
             """;
-        await AssertRuntime(source, receiverThrows ? "receiver,throw" : conversionThrows ? "receiver,convert,throw" : "receiver,convert,produce,later,use");
+        var expected = receiverThrows
+            ? "receiver,throw"
+            : conversionThrows
+                ? "receiver,convert,throw"
+                : "receiver,convert,produce,later,use";
+
+        await AssertRuntime(source, expected, nested);
     }
 
     [Theory]
@@ -53,6 +59,7 @@ public sealed class StatementOperationRuntimeTests
     [InlineData(true)]
     public async Task LazyAndConditionalArmsEvaluateOnlyWhenReached(bool flag)
     {
+        var nested = TestSpan.Create("Get(Get(1))");
         var source = $$"""
             using System.Collections.Generic;
             public class C
@@ -64,12 +71,13 @@ public sealed class StatementOperationRuntimeTests
                 {
                     Events.Clear();
                     bool flag = {{flag.ToString().ToLowerInvariant()}};
-                    int result = flag ? Use(Get(Get(1))) : 0;
+                    int result = flag ? Use({{nested}}) : 0;
                     return result + ":" + string.Join(",", Events);
                 }
             }
             """;
-        await AssertRuntime(source, flag ? "1:get1,get1,use1" : "0:");
+
+        await AssertRuntime(source, flag ? "1:get1,get1,use1" : "0:", nested);
     }
 
     [Theory]
@@ -77,6 +85,7 @@ public sealed class StatementOperationRuntimeTests
     [InlineData("Target().array[Index()] = Use(Get(Get(2)));", "receiver,index,get2,get2,use2")]
     public async Task AssignmentLocationsAreEvaluatedBeforeTheRhs(string statement, string expected)
     {
+        var nested = TestSpan.Create("Get(Get(2))");
         var source = $$"""
             using System.Collections.Generic;
             public class C
@@ -91,18 +100,20 @@ public sealed class StatementOperationRuntimeTests
                 public static string Run()
                 {
                     Events.Clear();
-                    {{statement}}
+                    {{statement.Mark(nested)}}
                     return string.Join(",", Events);
                 }
             }
             """;
-        await AssertRuntime(source, expected);
+
+        await AssertRuntime(source, expected, nested);
     }
 
     [Fact]
     public async Task EarlierValuesAreSnapshotsEvenWhenTheProducerChangesThem()
     {
-        const string source = """
+        var nested = TestSpan.Create("Change(Change(2))");
+        var source = $$"""
             public class C
             {
                 static int current;
@@ -117,12 +128,13 @@ public sealed class StatementOperationRuntimeTests
                 public static string Run()
                 {
                     current = 1;
-                    int result = Use(current, Change(Change(2)), current);
+                    int result = Use(current, {{nested}}, current);
                     return result.ToString();
                 }
             }
             """;
-        await AssertRuntime(source, "122");
+
+        await AssertRuntime(source, "122", nested);
     }
 
     [Fact]
@@ -140,24 +152,38 @@ public sealed class StatementOperationRuntimeTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("9", await StatementOperationTestFixture.Run(document));
-        Assert.Equal(source, (await document.GetTextAsync()).ToString());
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectOutput("9")
+            .RunAsync();
     }
 
-    private static async Task AssertRuntime(string source, string expected)
+    private static async Task AssertRuntime(string source, string expected, TestSpan span)
     {
-        foreach (var key in new[] { StatementOperationCodeFixProvider.ExtractKey, StatementOperationCodeFixProvider.ExpandKey })
-        {
-            var document = StatementOperationTestFixture.Document(source);
-            Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-            var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-            var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-            Assert.Contains(actions, action => action.EquivalenceKey == key);
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, key));
-            Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, span)
+            .ExpectOutput(expected)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                span,
+                StatementOperationCodeFixProvider.ExpandKey,
+                StatementOperationCodeFixProvider.ExtractKey);
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).On(span)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(span)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

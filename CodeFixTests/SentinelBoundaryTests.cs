@@ -1,34 +1,18 @@
+using System.Collections;
 using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Reflection;
+using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
 public sealed class SentinelBoundaryTests
 {
-    private static async Task<Document> Metadata(string source)
-    {
-        var producer = SentinelTestFixture.Document("""
-            public interface I<T> { int Find(T value); }
-            public interface Inherited : I<string> { }
-            public abstract class Base { public abstract int Find(string value); }
-            public static class External {
-                public static void Fixed(System.Func<int> callback) { }
-                public static void Generic<T>(System.Func<T> callback) { }
-            }
-            """);
-        var compilation = await producer.Project.GetCompilationAsync();
-        using var stream = new MemoryStream();
-        var emitted = compilation!.Emit(stream);
-        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
-        var consumer = SentinelTestFixture.Document(source);
-        return consumer.Project.AddMetadataReference(MetadataReference.CreateFromImage(stream.ToArray())).GetDocument(consumer.Id)!;
-    }
+    private static readonly RoslynTestProject MetadataProject = CreateMetadataProject();
 
     [Theory]
     [InlineData("class C : I<string> { public int Find(string value) => value.IndexOf('x'); }")]
@@ -38,9 +22,9 @@ public sealed class SentinelBoundaryTests
     [InlineData("interface Owned { int Find(string value); } class C : I<string>, Owned { public int Find(string value) => value.IndexOf('x'); }")]
     public async Task ActualMetadataContractsImposeSignatures(string source)
     {
-        var document = await Metadata(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await SentinelTestFixture.Diagnostics(document));
+        await Analyzers.For<PrimitiveSentinelAnalyzer>(MetadataProject)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -48,71 +32,103 @@ public sealed class SentinelBoundaryTests
     [InlineData("interface I { int Find(string value); } class C : I { int I.Find(string value) => value.IndexOf('x'); }")]
     [InlineData("abstract class Base { public abstract int Find(string value); } class C : Base { public override int Find(string value) => value.IndexOf('x'); }")]
     public async Task SourceOwnedContractsRemainOwned(string source)
-        => Assert.Equal(DiagnosticIds.PrimitiveSentinelReturn, Assert.Single(await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document(source))).Id);
+    {
+        await Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ApiRule)
+            .RunAsync();
+    }
 
     [Fact]
     public async Task FixedExternalCallbackAndApplicationSelectedGenericResultDiffer()
     {
-        var document = await Metadata("class C { private static int Search() => \"abc\".IndexOf('x'); static void Accept(System.Func<int> callback) {} static void Call() { External.Fixed(() => Search()); External.Generic(() => Search()); Accept(() => Search()); System.Func<int> local = () => Search(); } }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await SentinelTestFixture.Diagnostics(document);
-        Assert.Equal(3, diagnostics.Length);
-        foreach (var diagnostic in diagnostics) Assert.Single(await SentinelTestFixture.Actions(document, diagnostic));
+        var genericCall = TestSpan.Create("Search()");
+        var localAccept = TestSpan.Create("Search()");
+        var localDelegate = TestSpan.Create("Search()");
+        var source = $$"""
+            class C
+            {
+                private static int Search() => "abc".IndexOf('x');
+                static void Accept(System.Func<int> callback) { }
+                static void Call()
+                {
+                    External.Fixed(() => Search());
+                    External.Generic(() => {{genericCall}});
+                    Accept(() => {{localAccept}});
+                    System.Func<int> local = () => {{localDelegate}};
+                }
+            }
+            """;
+
+        await ExpectForwardFixes(source, genericCall, localAccept, localDelegate);
     }
 
     [Fact]
     public async Task NestedInitializersAndCallbacksUseTheirOwnContext()
     {
-        var document = await Metadata("""
-            class C {
+        var local = TestSpan.Create("Search()");
+        var cast = TestSpan.Create("Search()");
+        var accept = TestSpan.Create("Search()");
+        var generic = TestSpan.Create("Search()");
+        var control = TestSpan.Create("Search()");
+        var source = $$"""
+            class C
+            {
                 private static int Search() => "abc".IndexOf('x');
                 static void Accept(System.Func<int> callback) { }
-                static void Call() {
-                    External.Fixed((() => {
-                        System.Func<int> local = () => Search();
-                        System.Func<int> cast = (System.Func<int>)(() => Search());
-                        Accept(() => Search());
+                static void Call()
+                {
+                    External.Fixed((() =>
+                    {
+                        System.Func<int> local = () => {{local}};
+                        System.Func<int> cast = (System.Func<int>)(() => {{cast}});
+                        Accept(() => {{accept}});
                         External.Fixed(() => Search());
-                        External.Generic(() => Search());
+                        External.Generic(() => {{generic}});
                         return Search();
                     }));
-                    System.Func<int> control = () => Search();
+                    System.Func<int> control = () => {{control}};
                 }
             }
-            """);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await SentinelTestFixture.Diagnostics(document);
-        Assert.Equal(5, diagnostics.Length);
-        foreach (var diagnostic in diagnostics) Assert.Single(await SentinelTestFixture.Actions(document, diagnostic));
+            """;
+
+        await ExpectForwardFixes(source, local, cast, accept, generic, control);
     }
 
     [Fact]
     public async Task SharedHelperGraphHasBoundedWorkAndKeepsEveryForwardingSite()
     {
-        var source = new System.Text.StringBuilder("class C { private static int F0(string text, bool branch) => text.IndexOf('x'); ");
+        var source = new StringBuilder("class C { private static int F0(string text, bool branch) => text.IndexOf('x'); ");
         for (var index = 1; index < 20; index++)
+        {
             source.Append($"private static int F{index}(string text, bool branch) {{ if (branch) return F{index - 1}(text, branch); return F{index - 1}(text, branch); }} ");
+        }
+
         source.Append('}');
-        var document = SentinelTestFixture.Document(source.ToString());
-        var model = (await document.GetSemanticModelAsync())!;
-        var root = (await document.GetSyntaxRootAsync())!;
+        var original = await Fixes.Sentinels()
+            .WithSource(source.ToString())
+            .ExpectDiagnosticCount(PrimitiveSentinelAnalyzer.ForwardRule, 38)
+            .RunAsync();
+
+        var model = (await original.Document.GetSemanticModelAsync())!;
+        var root = (await original.Document.GetSyntaxRootAsync())!;
+
         // Inspect the existing work budget, rather than asserting elapsed time
         // or adding an analyzer counter solely for this regression.
         var assembly = typeof(PrimitiveSentinelAnalyzer).Assembly;
         var hostType = assembly.GetType("CodingRules.SentinelHost")!;
         var summariesType = assembly.GetType("CodingRules.SentinelSummaries")!;
-        var contextType = summariesType.GetNestedType("WalkContext", System.Reflection.BindingFlags.NonPublic)!;
-        var context = System.Activator.CreateInstance(contextType, true)!;
-        var method = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Last();
-        var host = hostType.GetMethod("Create")!.Invoke(null, new object[] { method, model, CancellationToken.None });
-        var summaries = System.Activator.CreateInstance(summariesType, new object[] { model.Compilation })!;
-        summariesType.GetMethod("Walk", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-            .Invoke(summaries, new[] { host, model, context, 0, (object)CancellationToken.None });
+        var contextType = summariesType.GetNestedType("WalkContext", BindingFlags.NonPublic)!;
+        var context = Activator.CreateInstance(contextType, true)!;
+        var method = root.DescendantNodes().OfType<MethodDeclarationSyntax>().Last();
+        var host = hostType.GetMethod("Create")!.Invoke(null, [method, model, CancellationToken.None]);
+        var summaries = Activator.CreateInstance(summariesType, [model.Compilation])!;
+        summariesType.GetMethod("Walk", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(summaries, [host, model, context, 0, CancellationToken.None]);
         var work = (int)contextType.GetField("Work")!.GetValue(context)!;
         Assert.InRange(work, 1, root.DescendantNodesAndSelf().Count());
         Assert.Equal(0, contextType.GetField("Truncations")!.GetValue(context));
-        Assert.Equal(20, ((System.Collections.IDictionary)contextType.GetField("Completed")!.GetValue(context)!).Count);
-        Assert.Equal(38, (await SentinelTestFixture.Diagnostics(document)).Length);
+        Assert.Equal(20, ((IDictionary)contextType.GetField("Completed")!.GetValue(context)!).Count);
     }
 
     [Theory]
@@ -120,39 +136,58 @@ public sealed class SentinelBoundaryTests
     [InlineData(true)]
     public async Task DepthAndCycleUnknownsDoNotDependOnRootOrder(bool reverse)
     {
-        var members = new System.Collections.Generic.List<string> { "private static int F0(string text) => text.IndexOf('x');" };
-        for (var index = 1; index <= 33; index++) members.Add($"private static int F{index}(string text) => F{index - 1}(text);");
+        var members = new List<string> { "private static int F0(string text) => text.IndexOf('x');" };
+        for (var index = 1; index <= 33; index++)
+        {
+            members.Add($"private static int F{index}(string text) => F{index - 1}(text);");
+        }
+
         members.Add("private static int CachedFirst(string text, bool branch) { if (branch) return F0(text); return F33(text); }");
         members.Add("private static int CycleA(string text) => CycleB(text); private static int CycleB(string text) => CycleA(text);");
         members.Add("public static int Shallow(string text) => F0(text);");
-        if (reverse) members.Reverse();
-        var document = SentinelTestFixture.Document("class C { " + string.Join(" ", members) + " }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await SentinelTestFixture.Diagnostics(document);
-        Assert.Equal(32, diagnostics.Length);
-        Assert.Single(diagnostics.Where(item => item.Id == "CR0600"));
-        var root = (await document.GetSyntaxRootAsync())!;
-        foreach (var method in root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
+        if (reverse)
+        {
+            members.Reverse();
+        }
+
+        var original = await Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview)
+            .WithSource("class C { " + string.Join(" ", members) + " }")
+            .ExpectDiagnosticCount(PrimitiveSentinelAnalyzer.ApiRule, 1)
+            .ExpectDiagnosticCount(PrimitiveSentinelAnalyzer.ForwardRule, 31)
+            .RunAsync();
+
+        var root = (await original.Document.GetSyntaxRootAsync())!;
+        foreach (var method in root.DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
             .Where(method => method.Identifier.ValueText is "F32" or "F33" or "CachedFirst" or "CycleA" or "CycleB"))
-            Assert.DoesNotContain(diagnostics, item => method.Span.Contains(item.Location.SourceSpan));
+        {
+            Assert.DoesNotContain(original.Diagnostics, item => method.Span.Contains(item.Location.SourceSpan));
+        }
     }
 
     [Fact]
     public async Task NodeLimitAppliesAcrossCalleeBodies()
     {
-        var source = new System.Text.StringBuilder("class C { private static int F0(string text) => text.IndexOf('x'); ");
+        var source = new StringBuilder("class C { private static int F0(string text) => text.IndexOf('x'); ");
         for (var index = 1; index <= 10; index++)
         {
             source.Append($"private static int F{index}(string text) {{ ");
-            for (var local = 0; local < 100; local++) source.Append($"int local{local} = {local}; System.Console.WriteLine(local{local}); ");
+            for (var local = 0; local < 100; local++)
+            {
+                source.Append($"int local{local} = {local}; System.Console.WriteLine(local{local}); ");
+            }
+
             source.Append($"return F{index - 1}(text); }} ");
         }
+
         source.Append("public static int Deep(string text) => F10(text); }");
-        var document = SentinelTestFixture.Document(source.ToString());
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await SentinelTestFixture.Diagnostics(document);
-        Assert.NotEmpty(diagnostics);
-        Assert.DoesNotContain(diagnostics, item => item.Id == "CR0600");
+        var outcome = await Fixes.Sentinels()
+            .WithSource(source.ToString())
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.NotEmpty(outcome.Diagnostics);
+        Assert.DoesNotContain(outcome.Diagnostics, item => item.Id == DiagnosticIds.PrimitiveSentinelReturn);
     }
 
     [Theory]
@@ -165,8 +200,10 @@ public sealed class SentinelBoundaryTests
     [InlineData("public int Search(string[] values, string target) { for (var i = 0; i < values.Length; i += 1) if (values[i] == target) return i; return -1; }", false)]
     public async Task SourceLoopRequiresStableBuiltInArrayAndCounter(string member, bool report)
     {
-        var diagnostics = await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document("class C { " + member + " }"));
-        Assert.Equal(report ? 1 : 0, diagnostics.Length);
+        await Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview)
+            .WithSource("class C { " + member + " }")
+            .ExpectDiagnosticCount(PrimitiveSentinelAnalyzer.ApiRule, report ? 1 : 0)
+            .RunAsync();
     }
 
     [Theory]
@@ -176,8 +213,10 @@ public sealed class SentinelBoundaryTests
     [InlineData("[System.Diagnostics.CodeAnalysis.SuppressMessage(\"Readability\", \"CR0601\")] private int First() => Helper(); private int Next() => Helper();", "CR0601")]
     public async Task SuppressionKeepsNeighborsEnabled(string members, string id)
     {
-        var document = SentinelTestFixture.Document("class C { private int Helper() => \"abc\".IndexOf('x');\n" + members + "\n}");
-        Assert.Equal(id, Assert.Single(await SentinelTestFixture.Diagnostics(document)).Id);
+        await Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview)
+            .WithSource("class C { private int Helper() => \"abc\".IndexOf('x');\n" + members + "\n}")
+            .ExpectDiagnostic(id)
+            .RunAsync();
     }
 
     [Theory]
@@ -185,16 +224,77 @@ public sealed class SentinelBoundaryTests
     [InlineData("[System.CodeDom.Compiler.GeneratedCode(\"test\",\"1\")] class C { public int Find() => \"abc\".IndexOf('x'); }")]
     [InlineData("class C { [System.CodeDom.Compiler.GeneratedCode(\"test\",\"1\")] private int Helper() => \"abc\".IndexOf('x'); private int Forward() => Helper(); }")]
     public async Task GeneratedContractsAreNotInferred(string source)
-        => Assert.Empty(await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document(source)));
+    {
+        await Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
+    }
 
     [Fact]
     public async Task CancellationAndConcurrentWalksStayDeterministic()
     {
-        var document = SentinelTestFixture.Document("class C { private int Helper() => \"abc\".IndexOf('x'); private int Forward() => Helper(); public int Find() => Helper(); }");
-        var compilation = (await document.Project.GetCompilationAsync())!;
-        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<System.OperationCanceledException>(() => compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new PrimitiveSentinelAnalyzer()), document.Project.AnalyzerOptions).GetAnalyzerDiagnosticsAsync(cancellation.Token));
-        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => SentinelTestFixture.Diagnostics(document)));
-        Assert.All(results, diagnostics => Assert.Equal(new[] { "CR0601", "CR0600" }, diagnostics.Select(item => item.Id)));
+        var forward = TestSpan.Create("Helper()");
+        var find = TestSpan.Create("int");
+        var original = await Fixes.Sentinels()
+            .WithSource($$"""
+                class C
+                {
+                    private int Helper() => "abc".IndexOf('x');
+                    private int Forward() => {{forward}};
+                    public {{find}} Find() => Helper();
+                }
+                """)
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ForwardRule, forward)
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ApiRule, find)
+            .RunAsync();
+
+        var compilation = (await original.Document.Project.GetCompilationAsync())!;
+        var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(new PrimitiveSentinelAnalyzer());
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => compilation
+                .WithAnalyzers(analyzers, original.Document.Project.AnalyzerOptions)
+                .GetAnalyzerDiagnosticsAsync(cancellation.Token));
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(
+            _ => compilation
+                .WithAnalyzers(analyzers, original.Document.Project.AnalyzerOptions)
+                .GetAnalyzerDiagnosticsAsync()));
+        Assert.All(results, diagnostics => Assert.Equal(
+            [DiagnosticIds.UncheckedHelperSentinel, DiagnosticIds.PrimitiveSentinelReturn],
+            diagnostics.OrderBy(item => item.Location.SourceSpan.Start).Select(item => item.Id)));
+    }
+
+    private static async Task ExpectForwardFixes(string source, params TestSpan[] spans)
+    {
+        var test = Fixes.Sentinels()
+            .InProject(MetadataProject)
+            .WithSource(source)
+            .ExpectCompiles();
+
+        test = spans.Aggregate(
+            test,
+            (current, span) => current
+                .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ForwardRule, span)
+                .ExpectFixes(PrimitiveSentinelAnalyzer.ForwardRule, span, PrimitiveSentinelCodeFixProvider.Key));
+
+        await test.RunAsync();
+    }
+
+    private static RoslynTestProject CreateMetadataProject()
+    {
+        var reference = Projects.Preview.CompileReference("ExternalMetadata", """
+            public interface I<T> { int Find(T value); }
+            public interface Inherited : I<string> { }
+            public abstract class Base { public abstract int Find(string value); }
+            public static class External
+            {
+                public static void Fixed(System.Func<int> callback) { }
+                public static void Generic<T>(System.Func<T> callback) { }
+            }
+            """);
+        return Projects.Preview.WithReference(reference);
     }
 }

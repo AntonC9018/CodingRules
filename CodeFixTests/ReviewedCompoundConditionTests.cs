@@ -1,5 +1,5 @@
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -20,6 +20,15 @@ public sealed class ReviewedCompoundConditionTests
         {
         const int Success = 0;
         """;
+
+    internal const string JsonCondition = """
+        action["key"] is not JsonValue keyValue ||
+                !keyValue.TryGetValue<string>(out var key) ||
+                action["operation"] is not JsonValue opValue ||
+                !opValue.TryGetValue<string>(out var operation)
+        """;
+
+    private const string StatusCondition = "(int)e.HttpStatusCode is 400 or 403 or 404 or 409 or 412 or 422";
 
     public static string Config => Declarations + """
         int Finish<T>(int exit, string verb, T data)
@@ -92,36 +101,50 @@ public sealed class ReviewedCompoundConditionTests
             "authentication" => Authentication,
             _ => Status,
         };
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        var diagnostics = await InlineConditionTestFixture.Diagnostics(document);
-        Assert.Equal(expected is null ? System.Array.Empty<string>() : new[] { expected }, diagnostics.Select(d => d.Id));
-        foreach (var diagnostic in diagnostics)
+
+        if (expected is null)
         {
-            var actions = await InlineConditionTestFixture.Actions(document, diagnostic);
-            Assert.NotEmpty(actions);
-            foreach (var action in actions)
-            {
-                var changed = await InlineConditionTestFixture.Fix(document, action.EquivalenceKey!);
-                await InlineConditionTestFixture.Compiles(await InlineConditionTestFixture.Reparse(changed));
-                Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
-            }
+            await Analyze(source).RunAsync();
+            return;
         }
+
+        var (condition, key) = example == "json"
+            ? (TestSpan.Create(JsonCondition), InlineConditionCodeFixProvider.ExpandKey)
+            : (TestSpan.Create(StatusCondition), InlineConditionCodeFixProvider.ExtractKey);
+
+        await Fixes.InlineConditions()
+            .WithSource(source.Mark(condition))
+            .ExpectCompiles()
+            .ExpectDiagnostic(expected, condition)
+            .ExpectFixes(expected, condition, key)
+            .Fix(expected, key).On(condition)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
+
     [Fact]
     public async Task NegatedGuardLeavesAreTestedInPlace()
     {
-        var document = InlineConditionTestFixture.Document(Json);
-        var diagnostic = Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        var action = Assert.Single(await InlineConditionTestFixture.Actions(document, diagnostic));
-        var changed = await InlineConditionTestFixture.Fix(document, action.EquivalenceKey!);
-        var text = (await changed.GetTextAsync()).ToString();
+        var condition = TestSpan.Create(JsonCondition);
+        var outcome = await Fixes.InlineConditions()
+            .WithSource(Json.Mark(condition))
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.OperationsRule,
+                condition,
+                InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(condition)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
         Assert.Contains("""
                     if (!keyValue.TryGetValue<string>(out var key))
                     {
-            """, text);
-        Assert.Contains("if (!opValue.TryGetValue<string>(out var operation))", text);
-        Assert.DoesNotContain("TODO_VARIABLE", text);
+            """, outcome.Text);
+        Assert.Contains("if (!opValue.TryGetValue<string>(out var operation))", outcome.Text);
+        Assert.DoesNotContain("TODO_VARIABLE", outcome.Text);
     }
 
     [Theory]
@@ -133,10 +156,9 @@ public sealed class ReviewedCompoundConditionTests
     [InlineData("error is GoogleApiException { HttpStatusCode: HttpStatusCode.Unauthorized }")]
     public async Task AcceptedSameValueInvariantsAndNamedPatternsStayAllowed(string condition)
     {
-        var document = InlineConditionTestFixture.Document(Declarations
-            + "void Accepted(Exception error, HttpStatusCode code, int value, string? text) { if (" + condition + ") { } } }");
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        var source = Declarations
+            + "void Accepted(Exception error, HttpStatusCode code, int value, string? text) { if (" + condition + ") { } } }";
+        await Analyze(source).RunAsync();
     }
 
     [Theory]
@@ -148,29 +170,49 @@ public sealed class ReviewedCompoundConditionTests
     [InlineData("300 or 404")]
     public async Task AnyStatusSetOfDeclaredMembersIsNamed(string pattern)
     {
-        var document = InlineConditionTestFixture.Document(Status.Replace("400 or 403 or 404 or 409 or 412 or 422", pattern));
-        await InlineConditionTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        Assert.Equal("CR0203", diagnostic.Id);
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("when (MatchesHttpStatusCode(e))", text);
-        Assert.DoesNotContain("(int)e.HttpStatusCode", text);
+        var condition = TestSpan.Create($"(int)e.HttpStatusCode is {pattern}");
+        var source = Status.Replace("400 or 403 or 404 or 409 or 412 or 422", pattern).Mark(condition);
+        var outcome = await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.OperationsRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).On(condition)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("when (MatchesHttpStatusCode(e))", outcome.Text);
+        Assert.DoesNotContain("(int)e.HttpStatusCode", outcome.Text);
     }
 
     [Fact]
     public async Task SourceEnumWithOtherUnderlyingTypeIsNamed()
     {
-        var source = Status.Replace("class C", "enum Outcome : byte { Rejected = 4, Retried = 7 } class E : Exception { public Outcome Outcome; } class C")
+        var condition = TestSpan.Create("(byte)e.Outcome is 4 or 7");
+        var source = Status
+            .Replace("class C", "enum Outcome : byte { Rejected = 4, Retried = 7 } class E : Exception { public Outcome Outcome; } class C")
             .Replace("catch (GoogleApiException e) when ((int)e.HttpStatusCode is 400 or 403 or 404 or 409 or 412 or 422)",
-                "catch (E e) when ((byte)e.Outcome is 4 or 7)")
+                $"catch (E e) when ({condition})")
             .Replace("throw new GoogleApiException();", "throw new E();");
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("global::Outcome.Rejected or global::Outcome.Retried", text);
+
+        var outcome = await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.OperationsRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).On(condition)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("global::Outcome.Rejected or global::Outcome.Retried", outcome.Text);
     }
 
     [Theory]
@@ -180,18 +222,14 @@ public sealed class ReviewedCompoundConditionTests
     public async Task DuplicateUndeclaredOrRangeStatusesRemainForAgentReview(string pattern)
     {
         var source = Status.Replace("400 or 403 or 404 or 409 or 412 or 422", pattern);
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
     public async Task NarrowingCastIsNotNamed()
     {
         var source = Status.Replace("(int)e.HttpStatusCode is 400 or 403 or 404 or 409 or 412 or 422", "(short)e.HttpStatusCode is 400 or 404");
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyze(source).RunAsync();
     }
 
     [Theory]
@@ -201,32 +239,28 @@ public sealed class ReviewedCompoundConditionTests
     public async Task GeneratedExamplesAreExcluded(string example)
     {
         var source = example switch { "json" => Json, "authentication" => Authentication, _ => Status };
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document("// <auto-generated/>\n" + source)));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(source).WithFilePath("/Generated.g.cs")));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(
-            source.Replace("class C", "[System.CodeDom.Compiler.GeneratedCode(\"test\", \"1\")] class C"))));
+
+        await Analyze("// <auto-generated/>\n" + source).RunAsync();
+        await Analyzers.For<InlineConditionAnalyzer>().WithSource("/Generated.g.cs", source).RunAsync();
+        await Analyze(source.Replace("class C", "[System.CodeDom.Compiler.GeneratedCode(\"test\", \"1\")] class C")).RunAsync();
     }
 
     [Theory]
     [InlineData("400 or /* retain policy note */ 403 or 404 or 409 or 412 or 422")]
     public async Task StatusCommentsAreNotMoved(string pattern)
     {
-        var document = InlineConditionTestFixture.Document(Status.Replace("400 or 403 or 404 or 409 or 412 or 422", pattern));
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        var source = Status.Replace("400 or 403 or 404 or 409 or 412 or 422", pattern);
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
     public async Task UnresolvedOrNonFrameworkStatusTypesAreNotGuessed()
     {
-        var document = InlineConditionTestFixture.Document(Status.Replace("public HttpStatusCode HttpStatusCode", "public int HttpStatusCode"));
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyze(Status.Replace("public HttpStatusCode HttpStatusCode", "public int HttpStatusCode")).RunAsync();
+
         var fake = Status.Replace("class C", "enum Lookalike { Zero } class C")
             .Replace("public HttpStatusCode HttpStatusCode", "public Lookalike HttpStatusCode");
-        document = InlineConditionTestFixture.Document(fake);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyze(fake).RunAsync();
     }
 
     [Fact]
@@ -236,33 +270,46 @@ public sealed class ReviewedCompoundConditionTests
             const int Success = 0;
             static JsonException Failure([System.Runtime.CompilerServices.CallerLineNumber] int line = 0) => new JsonException(line.ToString());
             """).Replace("new JsonException(\"Operation requires string key and operation members.\")", "Failure()");
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
     public async Task SharedPackageFixturesOfferValidatedActionsAtEveryFinding()
     {
-        var source = System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "ReviewedConditions", "Findings.cs"));
-        var document = InlineConditionTestFixture.Document(source);
-        var before = await InlineConditionTestFixture.Run(document);
-        var diagnostics = await InlineConditionTestFixture.Diagnostics(document);
-        Assert.Equal(2, diagnostics.Length);
-        foreach (var diagnostic in diagnostics)
-        {
-            var actions = await InlineConditionTestFixture.Actions(document, diagnostic);
-            Assert.True(actions.Count != 0, diagnostic.ToString());
-            foreach (var action in actions)
-            {
-                var operation = Assert.Single((await action.GetOperationsAsync(System.Threading.CancellationToken.None))
-                    .OfType<Microsoft.CodeAnalysis.CodeActions.ApplyChangesOperation>());
-                var changed = operation.ChangedSolution.GetDocument(document.Id)!;
-                var saved = await InlineConditionTestFixture.Reparse(changed);
-                Assert.Equal(before, await InlineConditionTestFixture.Run(saved));
-                Assert.Equal(diagnostics.Length - 1, (await InlineConditionTestFixture.Diagnostics(saved)).Length);
-            }
-        }
+        var source = ConsumerFixture.Read("ReviewedConditions", "Findings.cs");
+        var json = TestSpan.Create("""action["key"] is not JsonValue keyValue || !keyValue.TryGetValue<string>(out var key) || action["operation"] is not JsonValue opValue || !opValue.TryGetValue<string>(out var operation)""");
+        var status = TestSpan.Create(StatusCondition);
+        var test = Fixes.InlineConditions()
+            .WithSource(source.Mark(json).Mark(status))
+            .ExpectCompiles()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, json)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, status)
+            .ExpectFixes(
+                InlineConditionAnalyzer.OperationsRule,
+                json,
+                InlineConditionCodeFixProvider.ExpandKey)
+            .ExpectFixes(
+                InlineConditionAnalyzer.OperationsRule,
+                status,
+                InlineConditionCodeFixProvider.ExtractKey);
+
+        await test
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(json)
+            .ExpectCompiles()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, status)
+            .ExpectSameOutput()
+            .RunAsync();
+
+        await test
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).On(status)
+            .ExpectCompiles()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, json)
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
+    private static AnalyzerTestBuilder<InlineConditionAnalyzer, DefaultVerifier> Analyze(string source)
+    {
+        return Analyzers.For<InlineConditionAnalyzer>().WithSource(source);
+    }
 }

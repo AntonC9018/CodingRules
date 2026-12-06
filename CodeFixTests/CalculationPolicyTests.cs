@@ -1,5 +1,3 @@
-using System.Linq;
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -35,10 +33,10 @@ public sealed class CalculationPolicyTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal(string.Join(":", Enumerable.Repeat(expected, 5)), await StatementOperationTestFixture.Run(document));
-        Assert.Equal(source, (await document.GetTextAsync()).ToString());
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectOutput(string.Join(":", Enumerable.Repeat(expected, 5)))
+            .RunAsync();
     }
 
     [Theory]
@@ -63,20 +61,17 @@ public sealed class CalculationPolicyTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal("CR0302", diagnostic.Id);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(
-                await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule)
+            .ExpectOutput(expected)
+            .ExpectFixes(StatementOperationAnalyzer.CombinedRule, null, StatementOperationCodeFixProvider.ExpandKey)
+            .Fix(StatementOperationAnalyzer.CombinedRule, StatementOperationCodeFixProvider.ExpandKey).OnSingle()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
+
     [Fact]
     public async Task PipelineFormulasKeepLazyEvaluationAndRuntimeGrouping()
     {
@@ -96,9 +91,10 @@ public sealed class CalculationPolicyTests
                 }
             }
             """;
-        var document = PipelineTestFixture.Document(source);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document, true));
-        Assert.Equal("3,5:2", await StatementOperationTestFixture.Run(document));
-        Assert.Equal(source, (await document.GetTextAsync()).ToString());
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfPipelines())
+            .ExpectOutput("3,5:2")
+            .RunAsync();
     }
 }

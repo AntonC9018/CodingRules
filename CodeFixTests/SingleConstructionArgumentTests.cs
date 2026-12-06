@@ -1,5 +1,3 @@
-using System.Linq;
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -15,93 +13,64 @@ public sealed class SingleConstructionArgumentTests
     [InlineData("Use(item: new(1, [2, 3]), extra: 4)")]
     public async Task OneDirectConstructionArgumentAllowsOtherSimpleAndCollectionArguments(string expression)
     {
-        var document = StatementOperationTestFixture.Document(Source(expression));
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(Source(expression))
+            .RunAsync();
     }
 
     [Theory]
-    [InlineData("Use(new Item(1, [2]), new Item(2, [3]))", "CR0300,CR0300")]
-    [InlineData("UseMany(new Item(1, [2]), new Item(2, [3]))", "CR0300,CR0300")]
-    [InlineData("Use(first: new(1, [2]), second: new(2, [3]))", "CR0300,CR0300")]
-    [InlineData("Use(new Pair(new Item(1, [2]), new Item(2, [3])))", "CR0300")]
-    [InlineData("Use(new Item(Get(1), [2]))", "CR0300")]
-    [InlineData("Use(new Item(flag ? 1 : 2, [3]))", "CR0301")]
-    [InlineData("Use(new Item(1, [2]), Get(3))", "CR0300,CR0300")]
-    public async Task RemainingComputationsHaveBehaviorPreservingSavedFixes(string expression, string expectedIds)
+    [InlineData("Use(new Item(1, [2]), new Item(2, [3]))", "CR0300,CR0300", true)]
+    [InlineData("UseMany(new Item(1, [2]), new Item(2, [3]))", "CR0300,CR0300", false)]
+    [InlineData("Use(first: new(1, [2]), second: new(2, [3]))", "CR0300,CR0300", true)]
+    [InlineData("Use(new Pair(new Item(1, [2]), new Item(2, [3])))", "CR0300", true)]
+    [InlineData("Use(new Item(Get(1), [2]))", "CR0300", true)]
+    [InlineData("Use(new Item(flag ? 1 : 2, [3]))", "CR0301", true)]
+    [InlineData("Use(new Item(1, [2]), Get(3))", "CR0300,CR0300", true)]
+    public async Task RemainingComputationsHaveBehaviorPreservingSavedFixes(string expression, string expectedIds, bool canExpand)
     {
-        var document = StatementOperationTestFixture.Document(Source(expression));
-        await StatementOperationTestFixture.Compiles(document);
         var expected = expectedIds.Split(',');
-        Assert.Equal(expected, (await StatementOperationTestFixture.Diagnostics(document)).Select(diagnostic => diagnostic.Id));
+        var rule = expected[0] == StatementOperationAnalyzer.ConditionalRule.Id
+            ? StatementOperationAnalyzer.ConditionalRule
+            : StatementOperationAnalyzer.NestedRule;
+        var test = Fixes.StatementOperations()
+            .WithSource(Source(expression))
+            .ExpectDiagnosticCount(rule, expected.Length);
 
-        var behavior = await StatementOperationTestFixture.Run(document);
-        for (var pass = 0; pass < 12; pass++)
+        var keys = canExpand
+            ? new[] { StatementOperationCodeFixProvider.ExtractKey, StatementOperationCodeFixProvider.ExpandKey }
+            : new[] { StatementOperationCodeFixProvider.ExtractKey };
+
+        foreach (var key in keys)
         {
-            var diagnostics = await StatementOperationTestFixture.Diagnostics(document);
-            if (diagnostics.IsEmpty)
-            {
-                Assert.Equal(behavior, await StatementOperationTestFixture.Run(document));
-                return;
-            }
-
-            var diagnostic = diagnostics[0];
-            var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-            Assert.NotEmpty(actions);
-            foreach (var action in actions)
-                await FixAndConverge(document, action.EquivalenceKey!, diagnostic.Id, behavior);
-
-            document = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-                document, actions[0].EquivalenceKey!, diagnostic.Id));
+            await test
+                .Fix(rule, key).OnEach()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectSameOutput()
+                .RunAsync();
         }
-
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal(behavior, await StatementOperationTestFixture.Run(document));
     }
 
-    private static async Task FixAndConverge(
-        Microsoft.CodeAnalysis.Document document, string key, string initialId, string behavior)
+    private static string Source(string expression)
     {
-        for (var pass = 0; pass < 12; pass++)
-        {
-            var diagnostics = await StatementOperationTestFixture.Diagnostics(document);
-            if (diagnostics.IsEmpty)
+        return """
+            record Item(int Value, int[] Values);
+            record Pair(Item Left, Item Right);
+            class C
             {
-                Assert.Equal(behavior, await StatementOperationTestFixture.Run(document));
-                return;
+                static int calls;
+                static bool flag = true;
+                static int Get(int value) { calls++; return value; }
+                static string Use(Item item, int extra = 0) => $"{item.Value}:{item.Values.Length}:{extra}:{calls}";
+                static string Use(Item first, Item second) => $"{first.Value}:{second.Value}:{calls}";
+                static string Use(Pair pair) => $"{pair.Left.Value}:{pair.Right.Value}:{calls}";
+                static string UseMany(params Item[] items) => items.Length.ToString();
+                public static string Run()
+                {
+                    calls = 0;
+                    return EXPRESSION;
+                }
             }
-
-            var diagnostic = diagnostics[0];
-            var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-            Assert.NotEmpty(actions);
-            var actionKey = pass == 0 ? key : actions[0].EquivalenceKey!;
-            document = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-                document, actionKey, pass == 0 ? initialId : diagnostic.Id));
-            await StatementOperationTestFixture.Compiles(document);
-            Assert.Equal(behavior, await StatementOperationTestFixture.Run(document));
-        }
-
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
-        Assert.Equal(behavior, await StatementOperationTestFixture.Run(document));
+            """.Replace("EXPRESSION", expression);
     }
-
-    private static string Source(string expression) => """
-        record Item(int Value, int[] Values);
-        record Pair(Item Left, Item Right);
-        class C
-        {
-            static int calls;
-            static bool flag = true;
-            static int Get(int value) { calls++; return value; }
-            static string Use(Item item, int extra = 0) => $"{item.Value}:{item.Values.Length}:{extra}:{calls}";
-            static string Use(Item first, Item second) => $"{first.Value}:{second.Value}:{calls}";
-            static string Use(Pair pair) => $"{pair.Left.Value}:{pair.Right.Value}:{calls}";
-            static string UseMany(params Item[] items) => items.Length.ToString();
-            public static string Run()
-            {
-                calls = 0;
-                return EXPRESSION;
-            }
-        }
-        """.Replace("EXPRESSION", expression);
 }

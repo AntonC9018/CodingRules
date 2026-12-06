@@ -1,5 +1,7 @@
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -19,16 +21,20 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("delegate*<(int x,int y),int>", "delegate*<(int a,int b),long>", false)]
     public async Task FunctionPointerSignaturesIgnoreOnlyTupleLabels(string first, string second, bool positive)
     {
-        var document = NamedArgumentTestFixture.Document("unsafe class C { static void M(" + first + " first," + second
-            + " second) {} static void F() => M(default,default); }");
-        document = document.Project.WithCompilationOptions(((Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions)document.Project.CompilationOptions!)
-            .WithAllowUnsafe(true)).GetDocument(document.Id)!;
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await NamedArgumentTestFixture.Diagnostics(document);
-        if (!positive) { Assert.Empty(diagnostics); return; }
-        var changed = await NamedArgumentTestFixture.Fix(document, Assert.Single(diagnostics));
-        Assert.Contains("M(first: default,second: default)", (await changed.GetTextAsync()).ToString());
-        Assert.Empty(await NamedArgumentTestFixture.Diagnostics(changed));
+        var unsafeProject = Projects.WithAttributes.WithCompilationOptions(options => options.WithAllowUnsafe(true));
+        var source = "unsafe class C { static void M(" + first + " first," + second
+            + " second) {} static void F() => M(default,default); }";
+        if (!positive)
+        {
+            await Analyzers.For<NamedArgumentAnalyzer>(unsafeProject).WithSource(source).RunAsync();
+            return;
+        }
+
+        var arguments = TestSpan.Create("(default,default)");
+        var outcome = await FixCall(source.Mark(arguments), arguments, unsafeProject)
+            .ExpectNoDiagnostics()
+            .RunAsync();
+        Assert.Contains("M(first: default,second: default)", outcome.Text);
     }
 
     [Theory]
@@ -39,15 +45,18 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("M(1)", null)]
     public async Task SuppliedDistinctParameters(string call, string? expected)
     {
-        var document = NamedArgumentTestFixture.Document("class C { static int M(int first, int second = 0) => first + second; static int F(int first, int second) => " + call + "; }");
-        var diagnostics = await NamedArgumentTestFixture.Diagnostics(document);
-        if (expected is null) { Assert.Empty(diagnostics); return; }
-        var diagnostic = Assert.Single(diagnostics);
-        var source = (await document.GetTextAsync()).ToString();
-        Assert.Equal(call.Substring(call.IndexOf('(')), source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
-        var changed = await NamedArgumentTestFixture.Fix(document, diagnostic);
-        Assert.Contains(expected, (await changed.GetTextAsync()).ToString());
-        Assert.Empty(await NamedArgumentTestFixture.Diagnostics(changed));
+        var source = "class C { static int M(int first, int second = 0) => first + second; static int F(int first, int second) => " + call + "; }";
+        if (expected is null)
+        {
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
+            return;
+        }
+
+        var arguments = TestSpan.Create(call.Substring(call.IndexOf('(')));
+        var outcome = await FixCall(source.Mark(arguments), arguments)
+            .ExpectNoDiagnostics()
+            .RunAsync();
+        Assert.Contains(expected, outcome.Text);
     }
 
     [Theory]
@@ -64,21 +73,26 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("static int M(int[] first, params int[] rest) => 0;", "M(new int[0], new int[0])", true)]
     public async Task ConstructedTypesAndParams(string declaration, string call, bool positive)
     {
-        var document = NamedArgumentTestFixture.Document("class C { " + declaration + " static int F() => " + call + "; }");
-        var diagnostics = await NamedArgumentTestFixture.Diagnostics(document);
-        if (!positive) { Assert.Empty(diagnostics); return; }
-        await NamedArgumentTestFixture.Fix(document, Assert.Single(diagnostics));
+        var source = "class C { " + declaration + " static int F() => " + call + "; }";
+        if (!positive)
+        {
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
+            return;
+        }
+
+        var arguments = TestSpan.Create(call.Substring(call.IndexOf('(')));
+        await FixCall(source.Mark(arguments), arguments).RunAsync();
     }
 
     [Fact]
     public async Task NamesCannotEnableRemappedOverload()
     {
-        var document = NamedArgumentTestFixture.Document("""
-            class V { public static implicit operator V(int value) => new(); public static implicit operator V(bool value) => new(); }
-            class C { static string M(V x,V y) => "original"; static string M(bool y,int x) => "swapped"; static string F() => M(1,true); }
-            """);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await NamedArgumentTestFixture.Diagnostics(document));
+        await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
+            .WithSource("""
+                class V { public static implicit operator V(int value) => new(); public static implicit operator V(bool value) => new(); }
+                class C { static string M(V x,V y) => "original"; static string M(bool y,int x) => "swapped"; static string F() => M(1,true); }
+                """)
+            .RunAsync();
     }
 
     [Theory]
@@ -86,13 +100,17 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("long", true)]
     public async Task ConstructedContainingTypesRemainDistinct(string firstOuter, bool positive)
     {
-        var document = NamedArgumentTestFixture.Document("class Outer<T> { public class Inner<U> {} } class C { static int M(Outer<" + firstOuter
+        var source = "class Outer<T> { public class Inner<U> {} } class C { static int M(Outer<" + firstOuter
             + ">.Inner<(int x,int y)> first, Outer<long>.Inner<(int a,int b)> second) => 0; static int F() => M(new Outer<"
-            + firstOuter + ">.Inner<(int,int)>(),new Outer<long>.Inner<(int,int)>()); }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await NamedArgumentTestFixture.Diagnostics(document);
-        if (!positive) { Assert.Empty(diagnostics); return; }
-        await NamedArgumentTestFixture.Fix(document, Assert.Single(diagnostics));
+            + firstOuter + ">.Inner<(int,int)>(),new Outer<long>.Inner<(int,int)>()); }";
+        if (!positive)
+        {
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
+            return;
+        }
+
+        var arguments = TestSpan.Create("(new Outer<" + firstOuter + ">.Inner<(int,int)>(),new Outer<long>.Inner<(int,int)>())");
+        await FixCall(source.Mark(arguments), arguments).RunAsync();
     }
 
     [Theory]
@@ -107,9 +125,9 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("System.IO.Path.Combine(\"a\",\"b\",\"c\",\"d\")")]
     public async Task ExactFrameworkExceptions(string call)
     {
-        var document = NamedArgumentTestFixture.Document("class C { static object F() => " + call + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await NamedArgumentTestFixture.Diagnostics(document));
+        await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
+            .WithSource("class C { static object F() => " + call + "; }")
+            .RunAsync();
     }
 
     [Theory]
@@ -122,22 +140,51 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("Other.Replace('a','b')")]
     public async Task NoGuessedExceptions(string call)
     {
-        var document = NamedArgumentTestFixture.Document("""
+        var arguments = TestSpan.Create(call.Substring(call.IndexOf('(')));
+        var source = """
             static class Math { public static int Max(int a,int b) => a; }
             static class Path { public static string Combine(string a,string b) => a; }
             static class Other { public static char Replace(char a,char b) => a; public static bool Equals(string a,string b) => false; }
             class C { static void F() { CALL; } }
-            """.Replace("CALL", call));
-        await NamedArgumentTestFixture.Fix(document, Assert.Single(await NamedArgumentTestFixture.Diagnostics(document)));
+            """.Replace("CALL", call);
+
+        await FixCall(source.Mark(arguments), arguments).RunAsync();
     }
 
     [Fact]
     public async Task OldLanguageCompletesLaterArgumentsWithoutChangingExpressions()
     {
-        var document = NamedArgumentTestFixture.Document("class C { static int M(int @event, int second, string tail) => 0; static int F() => M(/*a*/1, /*b*/2, /*c*/\"tail\"); }");
-        document = document.Project.WithParseOptions(new CSharpParseOptions(LanguageVersion.CSharp7_1))
-            .WithCompilationOptions(new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)).GetDocument(document.Id)!;
-        var changed = await NamedArgumentTestFixture.Fix(document);
-        Assert.Contains("M(/*a*/@event: 1, /*b*/second: 2, /*c*/tail: \"tail\")", (await changed.GetTextAsync()).ToString());
+        var arguments = TestSpan.Create("(/*a*/1, /*b*/2, /*c*/\"tail\")");
+        var project = Projects.WithAttributes
+            .WithLanguageVersion(LanguageVersion.CSharp7_1)
+            .WithNullable(NullableContextOptions.Disable);
+        var outcome = await FixCall(
+                $$"""
+                class C
+                {
+                    static int M(int @event, int second, string tail) => 0;
+                    static int F() => M{{arguments}};
+                }
+                """,
+                arguments,
+                project)
+            .RunAsync();
+        Assert.Contains("M(/*a*/@event: 1, /*b*/second: 2, /*c*/tail: \"tail\")", outcome.Text);
+    }
+
+    private static CodeFixChain<DefaultVerifier> FixCall(string source, TestSpan arguments, RoslynTestProject? project = null)
+    {
+        var builder = Fixes.NamedArguments();
+        if (project is not null)
+        {
+            builder = builder.InProject(project);
+        }
+
+        return builder
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
+            .Fix(NamedArgumentAnalyzer.Rule).On(arguments)
+            .ExpectCompiles();
     }
 }

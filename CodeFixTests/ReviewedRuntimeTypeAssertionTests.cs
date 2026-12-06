@@ -1,4 +1,3 @@
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -12,9 +11,11 @@ public sealed class ReviewedRuntimeTypeAssertionTests
     {
         var source = "using System.Diagnostics; class C { static void M(object value) { Debug.Assert("
             + condition + ", \"The value must support the contract.\"); } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectCompiles()
+            .RunAsync();
     }
 
     [Theory]
@@ -23,10 +24,14 @@ public sealed class ReviewedRuntimeTypeAssertionTests
     [InlineData("System.Diagnostics.Debug.Assert(value.GetType().IsAssignableTo(GetContract(1)), \"message\")")]
     public async Task OtherComputedAssertionsRetainFindings(string call)
     {
-        var document = StatementOperationTestFixture.Document("class C { static object GetValue() => new(); "
+        var source = "class C { static object GetValue() => new(); "
             + "static System.Type GetContract(int index) => typeof(string); static void Check(bool value) {} "
-            + "static void M(object value) { " + call + "; } }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Contains(await StatementOperationTestFixture.Diagnostics(document), diagnostic => diagnostic.Id == "CR0300");
+            + "static void M(object value) { " + call + "; } }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .RunAsync();
     }
 }

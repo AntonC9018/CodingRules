@@ -564,9 +564,6 @@ public sealed class ExplicitReturnDecisionCodeFixTests
         ExplicitReturnDecisionCodeFixProvider,
         DefaultVerifier> Builder()
     {
-        return CodeFixTestBuilder.For<
-            ExplicitReturnDecisionAnalyzer,
-            ExplicitReturnDecisionCodeFixProvider,
-            DefaultVerifier>();
+        return Fixes.For<ExplicitReturnDecisionAnalyzer, ExplicitReturnDecisionCodeFixProvider>(Projects.CSharp12);
     }
 }

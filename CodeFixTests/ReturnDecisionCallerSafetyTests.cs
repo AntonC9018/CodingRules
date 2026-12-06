@@ -1,4 +1,5 @@
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -24,9 +25,8 @@ public sealed class ReturnDecisionCallerSafetyTests
                 static int Line([CallerLineNumber] int line = 0) => line;
             }
             """.Replace("DECISION", decision);
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document, includeReturns: true));
+
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
@@ -44,15 +44,15 @@ public sealed class ReturnDecisionCallerSafetyTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document, includeReturns: true));
+
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
     public async Task ExplicitCallerLineValuesDoNotHideSafePropertyDecisions()
     {
-        const string source = """
+        var ready = TestSpan.Create("Ready");
+        var source = $$"""
             using System.Runtime.CompilerServices;
             class C
             {
@@ -60,15 +60,22 @@ public sealed class ReturnDecisionCallerSafetyTests
                 static bool Pick(bool stop)
                 {
                     if (stop) { return false; }
-                    return Ready;
+                    return {{ready}};
                 }
                 static int Later() => Line(41);
                 static int Line([CallerLineNumber] int line = 0) => line;
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document, includeReturns: true));
-        Assert.Equal("CR0001", diagnostic.Id);
+
+        await Analyze(source)
+            .ExpectDiagnostic(ExplicitReturnDecisionAnalyzer.Rule, ready)
+            .RunAsync();
+    }
+
+    private static AnalyzerTestBuilder<StatementOperationAnalyzer, DefaultVerifier> Analyze(string source)
+    {
+        return Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfConditions())
+            .WithSource(source);
     }
 }

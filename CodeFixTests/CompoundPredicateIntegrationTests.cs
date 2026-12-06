@@ -1,11 +1,5 @@
-using System;
-using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -15,32 +9,28 @@ public sealed class CompoundPredicateIntegrationTests
     [Fact]
     public async Task SharedPackageFixtureHasExactFindingsAndRetainsBehaviorAfterBothFixes()
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, "CompoundPredicates");
-        var findings = File.ReadAllText(Path.Combine(directory, "Findings.cs"));
-        var document = CompoundPredicateTestFixture.Document(findings);
-        var accepted = File.ReadAllText(Path.Combine(directory, "Accepted.cs"));
-        var project = document.Project.AddDocument("Accepted.cs", accepted).Project
-            .AddDocument("Runtime.cs", File.ReadAllText(Path.Combine(directory, "Runtime.cs"))).Project;
-        document = project.GetDocument(document.Id)!;
-        var diagnostics = await CompoundPredicateTestFixture.Diagnostics(document);
-        Assert.Equal(2, diagnostics.Length);
-        var expected = findings.Split('\n').Select((line, index) => (line, index))
-            .Where(item => item.line.Contains("// CR0403: "))
-            .Select(item => (item.index, item.line.Split("// CR0403: ")[0]
-                .IndexOf(item.line.Split("// CR0403: ")[1].Trim(), StringComparison.Ordinal)));
-        Assert.Equal(expected, diagnostics.Select(diagnostic =>
-        {
-            var position = diagnostic.Location.GetLineSpan().StartLinePosition;
-            return (position.Line, position.Character);
-        }));
-        var behavior = await StatementOperationTestFixture.Run(document);
-        Assert.Equal("lab0|lab1|lab2|True|True|True|False|True|True|True|True", behavior);
-        document = await CompoundPredicateTestFixture.Fix(document);
-        document = await CompoundPredicateTestFixture.Fix(document);
-        Assert.Empty(await CompoundPredicateTestFixture.Diagnostics(document));
-        Assert.Equal(behavior, await StatementOperationTestFixture.Run(document));
-        var acceptedDocument = document.Project.Documents.Single(value => value.Name == "Accepted.cs");
-        Assert.Equal(accepted, (await acceptedDocument.GetTextAsync()).ToString());
+        var findings = ConsumerFixture.Read("CompoundPredicates", "Findings.cs");
+        var accepted = ConsumerFixture.Read("CompoundPredicates", "Accepted.cs");
+        var compound = TestSpan.Create("id => IsLab(id) && parents.Any(parent => parent == id)");
+        var deep = TestSpan.Create("id => parents.All(parent => ids.Any(child => child == parent))");
+
+        var outcome = await Fixes.CompoundPredicates()
+            .WithSource(findings.Mark(compound).Mark(deep))
+            .WithAdditionalSource("Accepted.cs", accepted)
+            .WithAdditionalSource("Runtime.cs", ConsumerFixture.Read("CompoundPredicates", "Runtime.cs"))
+            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .ExpectOutput("lab0|lab1|lab2|True|True|True|False|True|True|True|True")
+            .ExpectFixes(CompoundPredicateAnalyzer.Rule, compound, CompoundPredicateCodeFixProvider.BlockKey)
+            .ExpectFixes(CompoundPredicateAnalyzer.Rule, deep, CompoundPredicateCodeFixProvider.BlockKey)
+            .Fix(CompoundPredicateAnalyzer.Rule, CompoundPredicateCodeFixProvider.BlockKey).On(compound)
+            .ExpectCompiles()
+            .Fix(CompoundPredicateAnalyzer.Rule, CompoundPredicateCodeFixProvider.BlockKey).On(deep)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Equal(accepted, await outcome.GetTextAsync("Accepted.cs"));
     }
 
     [Theory]
@@ -49,29 +39,32 @@ public sealed class CompoundPredicateIntegrationTests
     [InlineData("none", null)]
     public async Task SeverityIsIndependentOfExistingPipelineRules(string severity, DiagnosticSeverity? expected)
     {
-        const string source = """
-            using System.Linq;
-            class C {
-                sealed record Item(int Value);
-                static int Read(int value) => value;
-                static object Projection(int[] ids) => ids.Select(id => new Item(Read(Read(id))));
-                static bool Predicate(int[] ids) => ids.Any(id => id > 0 && ids.Any(p => p == id));
-            }
-            """;
-        var document = CompoundPredicateTestFixture.Document(source, "root = true\n[*.cs]\n"
-            + "dotnet_diagnostic.CR0403.severity = " + severity + "\n");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostics = await CompoundPredicateTestFixture.Diagnostics(document, all: true);
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "CR0400");
-        var findings = diagnostics.Where(diagnostic => diagnostic.Id == "CR0403").ToArray();
-        if (expected is null)
+        var nested = TestSpan.Create("Read(Read(id))");
+        var projection = TestSpan.Create($"id => new Item({nested})");
+        var predicate = TestSpan.Create("id => id > 0 && ids.Any(p => p == id)");
+
+        var test = Analyzers.For<CompoundPredicateAnalyzer>(Projects.Preview)
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfCompoundPredicates())
+            .WithEditorConfig($"root = true\n[*.cs]\ndotnet_diagnostic.CR0403.severity = {severity}\n")
+            .WithSource($$"""
+                using System.Linq;
+                class C
+                {
+                    sealed record Item(int Value);
+                    static int Read(int value) => value;
+                    static object Projection(int[] ids) => ids.Select({{projection}});
+                    static bool Predicate(int[] ids) => ids.Any({{predicate}});
+                }
+                """)
+            .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule, projection)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested);
+
+        if (expected is not null)
         {
-            Assert.Empty(findings);
+            test = test.ExpectDiagnostic(CompoundPredicateAnalyzer.Rule, predicate, expected);
         }
-        else
-        {
-            Assert.Equal(expected, Assert.Single(findings).Severity);
-        }
+
+        await test.RunAsync();
     }
 
     [Theory]
@@ -81,23 +74,21 @@ public sealed class CompoundPredicateIntegrationTests
     [InlineData("netstandard2.1.dll", true)]
     public async Task ActualReferenceFrameworkDefinitionsAndSourceLookalikes(string reference, bool shadow)
     {
+        var predicate = TestSpan.Create("id => id > 0 && ids.Any(p => p == id)");
         var source = "using System.Linq; class C { static bool M(int[] ids) => "
-            + "ids.Any(id => id > 0 && ids.Any(p => p == id)); }"
+            + $"ids.Any({predicate}); }}"
             + (shadow ? "namespace System.Linq { static class Enumerable { "
                 + "public static bool Any<T>(this T[] source, System.Func<T, bool> predicate) => true; }}" : "");
-        var compilation = CSharpCompilation.Create("PredicateReference", [CSharpSyntaxTree.ParseText(source)],
-            [MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "References", reference))],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        var diagnostics = await compilation.WithAnalyzers(
-            ImmutableArray.Create<DiagnosticAnalyzer>(new CompoundPredicateAnalyzer())).GetAnalyzerDiagnosticsAsync();
-        if (shadow)
+        var path = Path.Combine(AppContext.BaseDirectory, "References", reference);
+        var project = RoslynTestProject.Referencing(MetadataReference.CreateFromFile(path));
+
+        var test = Analyzers.For<CompoundPredicateAnalyzer>(project)
+            .WithSource(source);
+        if (!shadow)
         {
-            Assert.Empty(diagnostics);
+            test = test.ExpectDiagnostic(CompoundPredicateAnalyzer.Rule, predicate);
         }
-        else
-        {
-            Assert.Equal("CR0403", Assert.Single(diagnostics).Id);
-        }
+
+        await test.RunAsync();
     }
 }

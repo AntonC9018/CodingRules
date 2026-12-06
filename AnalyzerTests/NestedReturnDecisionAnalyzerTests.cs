@@ -1,6 +1,4 @@
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -450,25 +448,19 @@ public sealed class NestedReturnDecisionAnalyzerTests
     [Fact]
     public async Task ReportsNestedDecisionInTopLevelStatements()
     {
-        // Top-level statements only compile in an executable, which the
-        // shared builder does not configure, so this test drives the Roslyn
-        // testing harness directly.
-        var test = new CSharpAnalyzerTest<NestedReturnDecisionAnalyzer, DefaultVerifier>
-        {
-            TestCode = """
+        var decision = TestSpan.Create("args.Length > 1 ? 1 : 0");
+        await Analyzers.For<NestedReturnDecisionAnalyzer>(
+                Projects.CSharp12.WithCompilationOptions(options => options.WithOutputKind(OutputKind.ConsoleApplication)))
+            .WithSource($$"""
                 if (args.Length > 0)
                 {
-                    return {|CR0003:args.Length > 1 ? 1 : 0|};
+                    return {{decision}};
                 }
 
                 return 0;
-                """,
-        };
-        test.SolutionTransforms.Add((solution, projectId) => solution.WithProjectCompilationOptions(
-            projectId,
-            solution.GetProject(projectId)!.CompilationOptions!.WithOutputKind(OutputKind.ConsoleApplication)));
-
-        await test.RunAsync();
+                """)
+            .ExpectDiagnostic(NestedReturnDecisionAnalyzer.TernaryRule, decision)
+            .RunAsync();
     }
 
     [Fact]
@@ -835,6 +827,6 @@ public sealed class NestedReturnDecisionAnalyzerTests
 
     private static AnalyzerTestBuilder<NestedReturnDecisionAnalyzer, DefaultVerifier> Builder()
     {
-        return AnalyzerTestBuilder.For<NestedReturnDecisionAnalyzer, DefaultVerifier>();
+        return Analyzers.For<NestedReturnDecisionAnalyzer>(Projects.CSharp12);
     }
 }

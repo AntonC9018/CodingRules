@@ -1,12 +1,6 @@
-using System.Collections.Immutable;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -43,10 +37,13 @@ public sealed class Utf8LiteralTests
     [InlineData("var all = new byte[1][]; all[0] = Encoding.UTF8.GetBytes(\"abc\"); return all[0];")]
     public async Task ArrayStoredInAByteArrayTargetIsNotReported(string body)
     {
-        var document = Document(Prelude + "    sealed class Holder { public byte[] Bytes = Encoding.UTF8.GetBytes(\"x\"); public byte[] Other { get; } = Encoding.UTF8.GetBytes(\"y\"); }\n"
-            + "    static byte[] M() { " + body + " }\n}\n");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await Diagnostics(document));
+        var source = Prelude
+            + "    sealed class Holder { public byte[] Bytes = Encoding.UTF8.GetBytes(\"x\"); public byte[] Other { get; } = Encoding.UTF8.GetBytes(\"y\"); }\n"
+            + "    static byte[] M() { " + body + " }\n}\n";
+
+        await Analyzers.For<Utf8LiteralAnalyzer>(Projects.CSharp12)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
@@ -94,51 +91,65 @@ public sealed class Utf8LiteralTests
     [InlineData("SpanText(Encoding.UTF8.GetBytes(\"abc\"))")]
     public async Task CallerArgumentExpressionTextIsPreservedByDecliningTheFix(string expression)
     {
-        var document = Document(Prelude + "    static string M()\n    {\n        var text = " + expression + ";\n        return text;\n    }\n}\n");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await Diagnostics(document));
-        Assert.Empty(await Actions(document, diagnostic));
+        var source = Prelude + "    static string M()\n    {\n        var text = " + expression + ";\n        return text;\n    }\n}\n";
+
+        await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
+            .WithSource(source)
+            .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule)
+            .ExpectFixes(Utf8LiteralAnalyzer.Rule, null)
+            .RunAsync();
     }
 
     [Fact]
     public async Task ExpressionTreeIsNotReported()
     {
-        var document = Document(Prelude
-            + "    static Expression<Func<int>> M() => () => Count(Encoding.UTF8.GetBytes(\"abc\"));\n}\n");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await Diagnostics(document));
+        var source = Prelude
+            + "    static Expression<Func<int>> M() => () => Count(Encoding.UTF8.GetBytes(\"abc\"));\n}\n";
+
+        await Analyzers.For<Utf8LiteralAnalyzer>(Projects.CSharp12)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
     public async Task OtherArrayUsesReadAPlaceholderDeclaredBeforeTheStatement()
     {
-        await AssertFix(
-            "    static int M(Stream stream)\n    {\n        // Write the marker.\n        stream.Write(Encoding.UTF8.GetBytes(\"abc\"), 0, 3);\n        return Count(Encoding.UTF8.GetBytes(\"d\"));\n    }\n}\n",
-            "    static int M(Stream stream)\n    {\n        // Write the marker.\n        byte[] TODO_VARIABLE = \"abc\"u8.ToArray();\n        stream.Write(TODO_VARIABLE, 0, 3);\n        return Count(Encoding.UTF8.GetBytes(\"d\"));\n    }\n}\n");
+        var first = TestSpan.Create("Encoding.UTF8.GetBytes(\"abc\")");
+        var source = Prelude
+            + $"    static int M(Stream stream)\n    {{\n        // Write the marker.\n        stream.Write({first}, 0, 3);\n        return Count(Encoding.UTF8.GetBytes(\"d\"));\n    }}\n}}\n";
+        const string expected = Prelude
+            + "    static int M(Stream stream)\n    {\n        // Write the marker.\n        byte[] TODO_VARIABLE = \"abc\"u8.ToArray();\n        stream.Write(TODO_VARIABLE, 0, 3);\n        return Count(Encoding.UTF8.GetBytes(\"d\"));\n    }\n}\n";
+
+        var outcome = await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
+            .WithSource(source)
+            .ExpectDiagnosticCount(Utf8LiteralAnalyzer.Rule, 2)
+            .Fix(Utf8LiteralAnalyzer.Rule, Utf8LiteralCodeFixProvider.Key).On(first)
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Equal(expected, outcome.Text);
     }
 
     [Fact]
     public async Task FixAllNumbersPlaceholdersAndKeepsEachArrayFresh()
     {
-        var document = Document(Prelude
+        var source = Prelude
             + "    public static string Run()\n    {\n        var marker = Count(Encoding.UTF8.GetBytes(\"ab\"));\n"
-            + "        var span = Length(Encoding.UTF8.GetBytes(\"abc\"));\n        return marker + \":\" + span + \":\" + Count(Encoding.UTF8.GetBytes(\"d\"));\n    }\n}\n");
-        var before = await StatementOperationTestFixture.Run(document);
-        var diagnostics = await Diagnostics(document);
-        Assert.Equal(3, diagnostics.Length);
-        var fixAll = new Utf8LiteralCodeFixProvider().GetFixAllProvider();
-        var context = new FixAllContext(document, new Utf8LiteralCodeFixProvider(), FixAllScope.Document, Utf8LiteralCodeFixProvider.Key,
-            new[] { DiagnosticIds.Utf8StringLiteral }, new Provider(diagnostics), CancellationToken.None);
-        var action = await fixAll.GetFixAsync(context);
-        var operation = Assert.Single((await action!.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        var changed = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-        Assert.Equal(Prelude
+            + "        var span = Length(Encoding.UTF8.GetBytes(\"abc\"));\n        return marker + \":\" + span + \":\" + Count(Encoding.UTF8.GetBytes(\"d\"));\n    }\n}\n";
+        const string expected = Prelude
             + "    public static string Run()\n    {\n        byte[] TODO_VARIABLE = \"ab\"u8.ToArray();\n        var marker = Count(TODO_VARIABLE);\n"
             + "        var span = Length(\"abc\"u8);\n        byte[] TODO_VARIABLE_1 = \"d\"u8.ToArray();\n"
-            + "        return marker + \":\" + span + \":\" + Count(TODO_VARIABLE_1);\n    }\n}\n",
-            (await changed.GetTextAsync()).ToString());
-        Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await Diagnostics(changed));
+            + "        return marker + \":\" + span + \":\" + Count(TODO_VARIABLE_1);\n    }\n}\n";
+
+        var outcome = await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
+            .WithSource(source)
+            .ExpectDiagnosticCount(Utf8LiteralAnalyzer.Rule, 3)
+            .Fix(Utf8LiteralAnalyzer.Rule, Utf8LiteralCodeFixProvider.Key).OnAll(FixAllScope.Document)
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Equal(expected, outcome.Text);
     }
 
     [Theory]
@@ -149,67 +160,44 @@ public sealed class Utf8LiteralTests
     [InlineData("Count(Encoding.UTF8.GetBytes(\"abc\".ToCharArray()))")]
     public async Task OnlyUtf8EncodingOfAWellFormedStringLiteralIsReported(string expression)
     {
-        var document = Document(Prelude + "    static int M(string text) => " + expression + ";\n}\n");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await Diagnostics(document));
+        var source = Prelude + "    static int M(string text) => " + expression + ";\n}\n";
+
+        await Analyzers.For<Utf8LiteralAnalyzer>(Projects.CSharp12)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
     public async Task LanguageVersionsBeforeUtf8LiteralsAreNotReported()
     {
-        var document = Document(Prelude + "    static int M() => Count(Encoding.UTF8.GetBytes(\"abc\"));\n}\n", LanguageVersion.CSharp10);
-        Assert.Empty(await Diagnostics(document));
+        var source = Prelude + "    static int M() => Count(Encoding.UTF8.GetBytes(\"abc\"));\n}\n";
+
+        await Analyzers.For<Utf8LiteralAnalyzer>(Projects.CSharp12.WithLanguageVersion(LanguageVersion.CSharp10))
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
     public async Task UseRepeatedByALambdaIsReportedWithoutAFix()
     {
-        var document = Document(Prelude
-            + "    static Func<int> M() { Func<int> count = () => Count(Encoding.UTF8.GetBytes(\"abc\")); return count; }\n}\n");
-        var diagnostic = Assert.Single(await Diagnostics(document));
-        Assert.Empty(await Actions(document, diagnostic));
+        var source = Prelude
+            + "    static Func<int> M() { Func<int> count = () => Count(Encoding.UTF8.GetBytes(\"abc\")); return count; }\n}\n";
+
+        await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
+            .WithSource(source)
+            .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule)
+            .ExpectFixes(Utf8LiteralAnalyzer.Rule, null)
+            .RunAsync();
     }
 
     private static async Task AssertFix(string body, string expected)
     {
-        var document = Document(Prelude + body);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = (await Diagnostics(document)).First();
-        var action = Assert.Single(await Actions(document, diagnostic));
-        Assert.Equal(Utf8LiteralCodeFixProvider.Key, action.EquivalenceKey);
-        var operation = Assert.Single((await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        var changed = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-        Assert.Equal(Prelude + expected, (await changed.GetTextAsync()).ToString());
-        await StatementOperationTestFixture.Compiles(changed);
-    }
+        var span = TestSpan.Create("Encoding.UTF8.GetBytes(\"abc\")");
 
-    private static Document Document(string source, LanguageVersion language = LanguageVersion.CSharp12) =>
-        SpanTestFixture.Document(source, language: language);
-
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(Document document)
-    {
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostics = await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new Utf8LiteralAnalyzer()))
-            .GetAnalyzerDiagnosticsAsync();
-        Assert.DoesNotContain(diagnostics, item => item.Id == "AD0001");
-        return diagnostics.OrderBy(item => item.Location.SourceSpan.Start).ToImmutableArray();
-    }
-
-    private static async Task<System.Collections.Generic.List<CodeAction>> Actions(Document document, Diagnostic diagnostic)
-    {
-        var actions = new System.Collections.Generic.List<CodeAction>();
-        await new Utf8LiteralCodeFixProvider().RegisterCodeFixesAsync(
-            new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), CancellationToken.None));
-        return actions;
-    }
-
-    private sealed class Provider(ImmutableArray<Diagnostic> diagnostics) : FixAllContext.DiagnosticProvider
-    {
-        public override Task<System.Collections.Generic.IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken token) =>
-            Task.FromResult<System.Collections.Generic.IEnumerable<Diagnostic>>(diagnostics);
-        public override Task<System.Collections.Generic.IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken token) =>
-            Task.FromResult<System.Collections.Generic.IEnumerable<Diagnostic>>(diagnostics);
-        public override Task<System.Collections.Generic.IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken token) =>
-            Task.FromResult<System.Collections.Generic.IEnumerable<Diagnostic>>(diagnostics);
+        await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
+            .WithSource((Prelude + body).Mark(span))
+            .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule, span)
+            .WithFixedCode(Prelude + expected, Utf8LiteralCodeFixProvider.Key)
+            .RunAsync();
     }
 }

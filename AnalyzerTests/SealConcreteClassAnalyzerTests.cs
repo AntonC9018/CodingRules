@@ -1,204 +1,191 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
-public sealed class SealConcreteClassAnalyzerTests
+public sealed class SealConcreteClassAnalyzerTests : AnalyzerPolicyTests<SealConcreteClassAnalyzer>
 {
-    private static readonly ImmutableArray<MetadataReference> References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-        .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToImmutableArray<MetadataReference>();
+    protected override DiagnosticDescriptor Rule => SealConcreteClassAnalyzer.Rule;
 
     [Fact]
-    public void AcceptedFixtureCompilesWithWarningsAsErrors()
+    public async Task AcceptedFixtureCompilesWithWarningsAsErrors()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SealedClasses", "Accepted.cs"));
-        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp12));
-        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
-            generalDiagnosticOption: ReportDiagnostic.Error, nullableContextOptions: NullableContextOptions.Enable);
-        var compilation = CSharpCompilation.Create("AcceptedSealingFixture", [tree], References, options);
-        Assert.Empty(compilation.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error));
+        var project = Projects.CSharp12.WithCompilationOptions(
+            options => options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+        await Analyzers.For<SealConcreteClassAnalyzer>(project)
+            .WithSource(ConsumerFixture.Read("SealedClasses", "Accepted.cs"))
+            .RunAsync();
     }
 
     [Fact]
     public async Task ReportsA16DespiteInheritedTestSeamAndAcceptsSharedBoundaries()
     {
-        var findings = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SealedClasses", "Findings.cs"));
-        var accepted = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SealedClasses", "Accepted.cs"));
-        var diagnostics = await Analyze([findings, accepted]);
-        var expected = findings.Split('\n').Select((line, index) => (line, index))
-            .Where(item => item.line.Contains("// CR1400: "))
-            .Select(item => (item.index, item.line.Split("// CR1400: ")[0]
-                .IndexOf(item.line.Split("// CR1400: ")[1].Trim(), StringComparison.Ordinal)));
-        Assert.Equal(9, diagnostics.Length);
-        Assert.Equal(expected, diagnostics.Select(item =>
-        {
-            var position = item.Location.GetLineSpan().StartLinePosition;
-            return (position.Line, position.Character);
-        }));
-        Assert.All(diagnostics, diagnostic =>
-        {
-            Assert.Equal("Test0.cs", diagnostic.Location.GetLineSpan().Path);
-            Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-            Assert.Contains("manually", diagnostic.GetMessage());
-        });
+        var findings = ConsumerFixture.Read("SealedClasses", "Findings.cs");
+        var outcome = await Analyze(findings)
+            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("SealedClasses", "Accepted.cs"))
+            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .RunAsync();
+
+        Assert.All(outcome.Diagnostics, diagnostic => Assert.Contains("manually", diagnostic.GetMessage()));
     }
 
     [Theory]
-    [InlineData("class C { }", 1)]
-    [InlineData("public class C { }", 1)]
-    [InlineData("class C<T> { } sealed class D : C<int> { }", 1)]
-    [InlineData("class C { public virtual void M() { } }", 1)]
-    [InlineData("class C : System.Exception { }", 1)]
-    [InlineData("class C : System.Collections.Generic.List<int> { }", 1)]
-    [InlineData("record C;", 1)]
-    [InlineData("record C; sealed record D : C;", 1)]
-    [InlineData("class C { public sealed class D { } }", 1)]
-    [InlineData("abstract class C { }", 0)]
-    [InlineData("static class C { }", 0)]
-    [InlineData("sealed class C { }", 0)]
-    [InlineData("abstract record C;", 0)]
-    [InlineData("record struct C;", 0)]
-    [InlineData("interface C { }", 0)]
-    [InlineData("delegate void C();", 0)]
-    [InlineData("file class C { }", 1)]
-    [InlineData("class C(int value);", 1)]
-    public async Task CoversConcreteClassesWithoutGeneralInheritanceOrVisibilityExceptions(string source, int count)
-        => Assert.Equal(count, (await Analyze([source])).Length);
+    [InlineData("class C { }")]
+    [InlineData("public class C { }")]
+    [InlineData("class C<T> { } sealed class D : C<int> { }")]
+    [InlineData("class C { public virtual void M() { } }")]
+    [InlineData("class C : System.Exception { }")]
+    [InlineData("class C : System.Collections.Generic.List<int> { }")]
+    [InlineData("record C;")]
+    [InlineData("record C; sealed record D : C;")]
+    [InlineData("class C { public sealed class D { } }")]
+    [InlineData("file class C { }")]
+    [InlineData("class C(int value);")]
+    public async Task ReportsConcreteClassesWithoutGeneralInheritanceOrVisibilityExceptions(string source)
+    {
+        await Analyze(source).ExpectDiagnostic(Rule).RunAsync();
+    }
 
     [Theory]
-    [InlineData("public AAttribute() : base(typeof(T)) { }", 0)]
-    [InlineData("public AAttribute() : base(type: typeof(T)) { }", 0)]
-    [InlineData("public AAttribute() : base(typeof(int)) { }", 1)]
-    [InlineData("public AAttribute() : base(typeof(T[])) { }", 1)]
-    [InlineData("public AAttribute() : base(typeof(T)) { System.Console.WriteLine(); }", 1)]
-    [InlineData("public AAttribute() : base(typeof(T)) { } public int Value;", 1)]
-    [InlineData("public AAttribute() : base(typeof(T)) { } public static void Run() { }", 1)]
-    [InlineData("public AAttribute(System.Type type) : base(type) { }", 1)]
-    public async Task OnlyAcceptsProvenTypeForwardingWrappers(string member, int count)
+    [InlineData("abstract class C { }")]
+    [InlineData("static class C { }")]
+    [InlineData("sealed class C { }")]
+    [InlineData("abstract record C;")]
+    [InlineData("record struct C;")]
+    [InlineData("interface C { }")]
+    [InlineData("delegate void C();")]
+    public async Task AcceptsTypesWhichCannotBeInherited(string source)
     {
-        var source = "class AAttribute : System.Attribute { public AAttribute(System.Type type) { } } "
-            + "sealed class AAttribute<T> : AAttribute { " + member + " }";
-        Assert.Equal(count, (await Analyze([source])).Length);
+        await Analyze(source).RunAsync();
+    }
+
+    [Theory]
+    [InlineData("public AAttribute() : base(typeof(T)) { }")]
+    [InlineData("public AAttribute() : base(type: typeof(T)) { }")]
+    public async Task AcceptsProvenTypeForwardingWrappers(string member)
+    {
+        await Analyze(TypeWrapper(member)).RunAsync();
+    }
+
+    [Theory]
+    [InlineData("public AAttribute() : base(typeof(int)) { }")]
+    [InlineData("public AAttribute() : base(typeof(T[])) { }")]
+    [InlineData("public AAttribute() : base(typeof(T)) { System.Console.WriteLine(); }")]
+    [InlineData("public AAttribute() : base(typeof(T)) { } public int Value;")]
+    [InlineData("public AAttribute() : base(typeof(T)) { } public static void Run() { }")]
+    [InlineData("public AAttribute(System.Type type) : base(type) { }")]
+    public async Task ReportsUnprovenTypeForwardingWrappers(string member)
+    {
+        await Analyze(TypeWrapper(member)).ExpectDiagnostic(Rule).RunAsync();
     }
 
     [Fact]
     public async Task DoesNotExemptGenericVariantItselfOrUnrelatedGenericInheritance()
     {
-        var diagnostics = await Analyze(["""
+        var genericVariant = TestSpan.Create("AAttribute");
+        var unrelatedBase = TestSpan.Create("BAttribute");
+
+        await Analyze($$"""
             class AAttribute : System.Attribute { public AAttribute(System.Type type) { } }
-            class AAttribute<T> : AAttribute { public AAttribute() : base(typeof(T)) { } }
-            class BAttribute : System.Attribute { public BAttribute(System.Type type) { } }
+            class {{genericVariant}}<T> : AAttribute { public AAttribute() : base(typeof(T)) { } }
+            class {{unrelatedBase}} : System.Attribute { public BAttribute(System.Type type) { } }
             sealed class Other<T> : BAttribute { public Other() : base(typeof(T)) { } }
-            """]);
-        Assert.Equal(new[] { "AAttribute", "BAttribute" }, diagnostics.Select(Text));
-        Assert.Equal(1, diagnostics[0].Location.GetLineSpan().StartLinePosition.Line);
+            """)
+            .ExpectDiagnostic(Rule, genericVariant)
+            .ExpectDiagnostic(Rule, unrelatedBase)
+            .RunAsync();
     }
 
     [Fact]
     public async Task RecognizesPartialAndGeneratedForwardingVariants()
     {
-        var diagnostics = await Analyze([
-            "class AAttribute : System.Attribute { public AAttribute(System.Type type) { } }",
-            "// <auto-generated/>\nsealed class AAttribute<T>() : AAttribute(typeof(T));"]);
-        Assert.Empty(diagnostics);
+        await Analyze("class AAttribute : System.Attribute { public AAttribute(System.Type type) { } }")
+            .WithAdditionalSource("Generated.cs", "// <auto-generated/>\nsealed class AAttribute<T>() : AAttribute(typeof(T));")
+            .RunAsync();
     }
 
     [Fact]
     public async Task ReportsPartialTypeOnceAndDoesNotTreatGeneratedInheritorsAsAnExemption()
     {
-        var diagnostics = await Analyze([
-            "partial class C { }",
-            "partial class C { }",
-            "// <auto-generated/>\nsealed class D : C { }"]);
-        Assert.Equal("C", Text(Assert.Single(diagnostics)));
+        var partial = TestSpan.Create("C");
+
+        await Analyze($"partial class {partial} {{ }}")
+            .WithAdditionalSource("Other.cs", "partial class C { }")
+            .WithAdditionalSource("Generated.cs", "// <auto-generated/>\nsealed class D : C { }")
+            .ExpectDiagnostic(Rule, partial)
+            .RunAsync();
     }
 
     [Theory]
-    [InlineData(true, "class")]
-    [InlineData(false, "class")]
-    [InlineData(true, "record")]
-    [InlineData(false, "record")]
-    public async Task MixedPartialDeclarationsKeepTheHandWrittenFinding(bool generatedFirst, string kind)
+    [InlineData("class")]
+    [InlineData("record")]
+    public async Task MixedPartialDeclarationsKeepTheHandWrittenFinding(string kind)
     {
         var generated = $"// <auto-generated/>\npartial {kind} C {{ }}";
-        var handwritten = $"partial {kind} C {{ }}";
-        var sources = generatedFirst ? new[] { generated, handwritten } : new[] { handwritten, generated };
-        var diagnostic = Assert.Single(await Analyze(sources));
-        Assert.Equal(generatedFirst ? "Test1.cs" : "Test0.cs", diagnostic.Location.GetLineSpan().Path);
+        var afterGenerated = TestSpan.Create("C");
+        var beforeGenerated = TestSpan.Create("C");
+
+        await Analyze(generated)
+            .WithAdditionalSource("HandWritten.cs", $"partial {kind} {afterGenerated} {{ }}")
+            .ExpectDiagnostic(Rule, afterGenerated)
+            .RunAsync();
+        await Analyze($"partial {kind} {beforeGenerated} {{ }}")
+            .WithAdditionalSource("Generated.cs", generated)
+            .ExpectDiagnostic(Rule, beforeGenerated)
+            .RunAsync();
     }
 
     [Fact]
     public async Task SupportsNestedAndPartialAttributeVariants()
     {
-        Assert.Empty(await Analyze(["""
+        await Analyze("""
             sealed partial class Owner
             {
                 public class AAttribute : System.Attribute { public AAttribute(System.Type type) { } }
                 public sealed partial class AAttribute<T> : AAttribute { }
             }
-            """, """
-            sealed partial class OutsideAttribute<T> : OutsideAttribute
-            {
-                public OutsideAttribute() : base(typeof(T)) { }
-            }
-            class OutsideAttribute : System.Attribute { public OutsideAttribute(System.Type type) { } }
-            sealed partial class OutsideAttribute<T> { }
-            """, """
-            sealed partial class Owner
-            {
-                public sealed partial class AAttribute<T> { public AAttribute() : base(typeof(T)) { } }
-            }
-            """]));
+            """)
+            .WithAdditionalSource("Outside.cs", """
+                sealed partial class OutsideAttribute<T> : OutsideAttribute
+                {
+                    public OutsideAttribute() : base(typeof(T)) { }
+                }
+                class OutsideAttribute : System.Attribute { public OutsideAttribute(System.Type type) { } }
+                sealed partial class OutsideAttribute<T> { }
+                """)
+            .WithAdditionalSource("Owner.cs", """
+                sealed partial class Owner
+                {
+                    public sealed partial class AAttribute<T> { public AAttribute() : base(typeof(T)) { } }
+                }
+                """)
+            .RunAsync();
     }
 
     [Theory]
-    [InlineData("Generated.g.cs", "")]
-    [InlineData("Test.cs", "// <auto-generated/>\n")]
-    [InlineData("Test.cs", "[System.CodeDom.Compiler.GeneratedCode(\"test\", \"1\")]\n")]
-    public async Task SkipsGeneratedClasses(string path, string prefix)
-        => Assert.Empty(await Analyze([prefix + "class C { }"], path: path));
-
-    [Theory]
-    [InlineData(ReportDiagnostic.Suppress, 0)]
-    [InlineData(ReportDiagnostic.Error, 1)]
-    public async Task HonorsSeverity(ReportDiagnostic severity, int count)
+    [InlineData("class C : Missing { }")]
+    [InlineData("class C {")]
+    public async Task SkipsMalformedDeclarations(string source)
     {
-        var diagnostics = await Analyze(["class C { }"], severity: severity);
-        Assert.Equal(count, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
+        await Analyze(source).AllowCompilerErrors().RunAsync();
     }
-
-    [Fact]
-    public async Task HonorsPragmaAndAttributeSuppressionWithoutHidingNeighbors()
-    {
-        var diagnostics = await Analyze(["""
-            #pragma warning disable CR1400
-            class Suppressed { }
-            #pragma warning restore CR1400
-            [System.Diagnostics.CodeAnalysis.SuppressMessage("Readability", "CR1400", Justification = "External constraint")]
-            class Reviewed { }
-            class Neighbor { }
-            """]);
-        Assert.Equal("Neighbor", Text(Assert.Single(diagnostics)));
-    }
-
-    [Fact]
-    public async Task SkipsMalformedAndUnresolvedBaseDeclarations()
-        => Assert.Empty(await Analyze(["class C : Missing { }"], requireCompilation: false));
-
-    [Fact]
-    public async Task SkipsMalformedDeclaration()
-        => Assert.Empty(await Analyze(["class C {"], requireCompilation: false));
 
     [Fact]
     public async Task DoesNotReportImplicitTopLevelProgram()
-        => Assert.Empty(await Analyze(["System.Console.WriteLine();"], outputKind: OutputKind.ConsoleApplication));
+    {
+        var program = Projects.CSharp12.WithCompilationOptions(
+            options => options.WithOutputKind(OutputKind.ConsoleApplication));
 
-    [Fact]
-    public async Task RetainsUpstreamBenchmarkExternalConstraintButRejectsSourceNameSpoofs()
+        await Analyze("System.Console.WriteLine();").InProject(program).RunAsync();
+    }
+
+    [Theory]
+    [InlineData("class C { [BenchmarkDotNet.Attributes.Benchmark] public void Run() { } }")]
+    [InlineData("abstract class B { [BenchmarkDotNet.Attributes.Benchmark] public void Run() { } } class C : B { }")]
+    public async Task RetainsUpstreamBenchmarkExternalConstraintButRejectsSourceNameSpoofs(string benchmark)
     {
         const string definition = """
             namespace BenchmarkDotNet.Attributes
@@ -206,36 +193,30 @@ public sealed class SealConcreteClassAnalyzerTests
                 public sealed class BenchmarkAttribute : System.Attribute { }
             }
             """;
-        using var image = new MemoryStream();
-        var external = CSharpCompilation.Create("BenchmarkDotNet.Annotations", [CSharpSyntaxTree.ParseText(definition)], References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.True(external.Emit(image).Success);
-        var reference = MetadataReference.CreateFromImage(image.ToArray());
-        const string direct = "class C { [BenchmarkDotNet.Attributes.Benchmark] public void Run() { } }";
-        const string inherited = "abstract class B { [BenchmarkDotNet.Attributes.Benchmark] public void Run() { } } class C : B { }";
-        foreach (var benchmark in new[] { direct, inherited })
-        {
-            Assert.Empty(await Analyze([benchmark], extraReference: reference));
-            Assert.Equal("C", Text(Assert.Single(await Analyze([definition, benchmark]))));
-        }
+        var library = Projects.CSharp12.CompileReference("BenchmarkDotNet.Annotations", definition);
+        var reported = TestSpan.Create("C");
+
+        await Analyze(benchmark).InProject(Projects.CSharp12.WithReference(library)).RunAsync();
+        await Analyze(benchmark.Replace("class C", $"class {reported}"))
+            .WithAdditionalSource("Spoof.cs", definition)
+            .ExpectDiagnostic(Rule, reported)
+            .RunAsync();
     }
 
-    private static string Text(Diagnostic diagnostic) => diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan);
-
-    private static async Task<ImmutableArray<Diagnostic>> Analyze(string[] sources, string? path = null,
-        ReportDiagnostic severity = ReportDiagnostic.Default, bool requireCompilation = true,
-        OutputKind outputKind = OutputKind.DynamicallyLinkedLibrary, MetadataReference? extraReference = null)
+    protected override PolicyFinding Finding(string typeName)
     {
-        var trees = sources.Select((source, index) => CSharpSyntaxTree.ParseText(source,
-            new CSharpParseOptions(LanguageVersion.CSharp12), path: path ?? $"Test{index}.cs"));
-        var options = new CSharpCompilationOptions(outputKind,
-            specificDiagnosticOptions: ImmutableDictionary<string, ReportDiagnostic>.Empty.Add(DiagnosticIds.SealConcreteClass, severity));
-        var references = extraReference is null ? References : References.Add(extraReference);
-        var compilation = CSharpCompilation.Create("SealingTests", trees, references, options);
-        if (requireCompilation) Assert.Empty(compilation.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error));
-        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new SealConcreteClassAnalyzer()))
-            .GetAnalyzerDiagnosticsAsync();
-        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticIds.SealConcreteClass, diagnostic.Id));
-        return diagnostics.OrderBy(item => item.Location.SourceTree!.FilePath).ThenBy(item => item.Location.SourceSpan.Start).ToImmutableArray();
+        var reported = TestSpan.Create(typeName);
+        return new PolicyFinding($"class {reported} {{ }}", reported);
+    }
+
+    private static string TypeWrapper(string member)
+    {
+        return "class AAttribute : System.Attribute { public AAttribute(System.Type type) { } } "
+            + "sealed class AAttribute<T> : AAttribute { " + member + " }";
+    }
+
+    private static AnalyzerTestBuilder<SealConcreteClassAnalyzer, DefaultVerifier> Analyze(string source)
+    {
+        return Analyzers.For<SealConcreteClassAnalyzer>().WithSource(source);
     }
 }

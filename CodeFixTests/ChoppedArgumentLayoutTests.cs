@@ -1,6 +1,5 @@
-using Microsoft.CodeAnalysis.CodeActions;
-using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Formatting;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -10,7 +9,7 @@ public sealed partial class FormattingReuseTests
     [Fact]
     public async Task ChoppedInvocationAndConstructorArgumentsMoveTheFirstArgument()
     {
-        var document = Document("""
+        const string source = """
             class Value { public Value(int first, int second) { } }
             class C
             {
@@ -28,23 +27,29 @@ public sealed partial class FormattingReuseTests
                         second: 2);
                 }
             }
-            """);
+            """;
 
-        var diagnostics = (await Diagnostics(document)).Where(item => item.Id == "CR0806").ToArray();
-        Assert.Equal(4, diagnostics.Length);
-        var changed = await Formatter.FormatAsync(await FixAll(document));
+        var outcome = await FormattingFixes()
+            .WithSource(source)
+            .ExpectDiagnosticCount(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, 4)
+            .Fix(InitializerCallLayoutAnalyzer.ChoppedArgumentRule).OnEach()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var changed = await Formatter.FormatAsync(outcome.Document);
         var text = (await changed.GetTextAsync()).ToString();
         Assert.True(text.Contains("Use(\n            1,\n            2);"), text);
         Assert.Contains("new Value(\n            1,\n            2);", text);
         Assert.Contains("new(\n            1,\n            2);", text);
         Assert.Contains("Use(\n            first: 1,\n            second: 2);", text);
-        await AssertStableLayout(document, changed);
+        await AssertStableInitializerLayout(source, outcome.Document);
     }
 
     [Fact]
     public async Task LambdaAndSoleConstructedInvocationKeepTheirExistingExceptions()
     {
-        var document = Document("""
+        const string source = """
             using System;
             class Value { public Value(int first, int second) { } }
             class C
@@ -64,22 +69,27 @@ public sealed partial class FormattingReuseTests
                             2));
                 }
             }
-            """);
+            """;
 
-        var diagnostics = await Diagnostics(document);
-        Assert.DoesNotContain(diagnostics, item => item.Id == "CR0806");
-        Assert.Contains(diagnostics, item => item.Id == "CR0802");
-        var changed = await Formatter.FormatAsync(await FixAll(document));
+        var outcome = await FormattingFixes()
+            .WithSource(source)
+            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ArgumentRule)
+            .Fix(InitializerCallLayoutAnalyzer.ArgumentRule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var changed = await Formatter.FormatAsync(outcome.Document);
         var text = (await changed.GetTextAsync()).ToString();
         Assert.Contains("Use(new(", text);
         Assert.Contains("value =>", text);
-        await AssertStableLayout(document, changed);
+        await AssertStableInitializerLayout(source, outcome.Document);
     }
 
     [Fact]
     public async Task ChoppedArgumentsPreserveCommentsAndMultilineStringTokens()
     {
-        var document = Document(""""
+        const string source = """"
             class C
             {
                 void Use(string first, string second, int third) { }
@@ -96,85 +106,92 @@ public sealed partial class FormattingReuseTests
                         3);
                 }
             }
-            """");
+            """";
 
-        var diagnostics = await Diagnostics(document);
-        Assert.Single(diagnostics.Where(item => item.Id == "CR0806"));
-        var changed = await Formatter.FormatAsync(await FixAll(document));
+        var outcome = await FormattingFixes()
+            .WithSource(source)
+            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ChoppedArgumentRule)
+            .Fix(InitializerCallLayoutAnalyzer.ChoppedArgumentRule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var changed = await Formatter.FormatAsync(outcome.Document);
         var text = (await changed.GetTextAsync()).ToString();
         Assert.True(text.Contains("Use(\n            \"first\", /* keep this */"), text);
         Assert.Contains("line one", text);
         Assert.Contains("line two", text);
         Assert.Contains("/* keep beside opener */", text);
         Assert.Contains("Use(/* keep beside opener */ \"first\",\n", text);
-        await AssertStableLayout(document, changed);
+        await AssertStableInitializerLayout(source, outcome.Document);
     }
 
     [Fact]
     public async Task MultilineArgumentContentAloneDoesNotChopTheList()
     {
-        var document = Document(""""
-            class C
-            {
-                void Use(string text, int count) { }
-                void Run()
+        await FormattingAnalyzers()
+            .WithSource(""""
+                class C
                 {
-                    Use("""
-                        first line
-                        second line
-                        """, 2);
+                    void Use(string text, int count) { }
+                    void Run()
+                    {
+                        Use("""
+                            first line
+                            second line
+                            """, 2);
+                    }
                 }
-            }
-            """");
-        Assert.DoesNotContain(await Diagnostics(document), item => item.Id == "CR0806");
+                """")
+            .RunAsync();
     }
 
     [Fact]
     public async Task DirectivesAndCallerSensitiveChopsDoNotOfferFixes()
     {
-        var directiveDocument = Document("""
-            class C
-            {
-                void Use(int first, int second, int third) { }
-                void Run()
+        await FormattingAnalyzers()
+            .WithSource("""
+                class C
                 {
-                    Use(1,
-            #if true
-                        2,
-            #else
-                        3,
-            #endif
-                        4);
+                    void Use(int first, int second, int third) { }
+                    void Run()
+                    {
+                        Use(1,
+                #if true
+                            2,
+                #else
+                            3,
+                #endif
+                            4);
+                    }
                 }
-            }
-            """);
-        Assert.DoesNotContain(await Diagnostics(directiveDocument), item => item.Id == "CR0806");
+                """)
+            .RunAsync();
 
-        var callerDocument = Document("""
-            using System.Runtime.CompilerServices;
-            class C
-            {
-                static int Line([CallerLineNumber] int line = 0) { return line; }
-                static string Capture(int value, [CallerArgumentExpression("value")] string expression = "") => expression;
-                static int Use(int first, int second) { return first + second; }
-                static string Run()
+        var captured = TestSpan.Create("(");
+        var line = TestSpan.Create("(");
+        await FormattingFixes()
+            .WithSource($$"""
+                using System.Runtime.CompilerServices;
+                class C
                 {
-                    var captured = Capture(Use(1,
-                        2));
-                    var line = Use(Line(),
-                        2);
-                    return captured + line;
+                    static int Line([CallerLineNumber] int line = 0) { return line; }
+                    static string Capture(int value, [CallerArgumentExpression("value")] string expression = "") => expression;
+                    static int Use(int first, int second) { return first + second; }
+                    static string Run()
+                    {
+                        var captured = Capture(Use{{captured}}1,
+                            2));
+                        var line = Use{{line}}Line(),
+                            2);
+                        return captured + line;
+                    }
                 }
-            }
-            """);
-        var diagnostics = (await Diagnostics(callerDocument)).Where(item => item.Id == "CR0806").ToArray();
-        Assert.Equal(2, diagnostics.Length);
-        foreach (var diagnostic in diagnostics)
-        {
-            var actions = new List<CodeAction>();
-            await new InitializerCallLayoutCodeFixProvider().RegisterCodeFixesAsync(new CodeFixContext(callerDocument,
-                diagnostic, (action, _) => actions.Add(action), CancellationToken.None));
-            Assert.Empty(actions);
-        }
+                """)
+            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, captured)
+            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, line)
+            .ExpectFixes(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, captured)
+            .ExpectFixes(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, line)
+            .RunAsync();
     }
 }

@@ -1,6 +1,5 @@
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -12,19 +11,24 @@ public sealed class StatementOperationSafetyTests
     [InlineData("new Item(First(1) + Second(2),\n            detail:\n                \"construction\").Detail", "sealed class Item { public string Detail; public Item(int value, string detail) { Detail = detail; } }", "construction")]
     public async Task LoweringPreservesArgumentSeparatorsAndExpressionTrivia(string expression, string declarations, string expected)
     {
-        var source = "class C { static int First(int value)=>value; static int Second(int value)=>value; " + declarations
-            + " public static string Run() { return " + expression + "; } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Contains(actions, action => action.EquivalenceKey == StatementOperationCodeFixProvider.ExpandKey);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document,
-            StatementOperationCodeFixProvider.ExpandKey));
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var nested = TestSpan.Create("First(1) + Second(2)");
+        var source = "class C { static int First(int value)=>value; static int Second(int value)=>value; "
+            + declarations
+            + " public static string Run() { return "
+            + expression.Mark(nested)
+            + "; } }";
 
-        var root = await changed.GetSyntaxRootAsync();
+        var outcome = await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectOutput(expected)
+            .RunAsync();
+
+        var root = await outcome.Document.GetSyntaxRootAsync();
         var arguments = Assert.Single(root!.DescendantNodes().OfType<ArgumentListSyntax>()
             .Where(argumentList => argumentList.Arguments.Count == 2));
         var firstArgumentEnd = arguments.Arguments[0].GetLocation().GetLineSpan().EndLinePosition;
@@ -34,7 +38,6 @@ public sealed class StatementOperationSafetyTests
         Assert.True(detailLabel.Line > firstArgumentEnd.Line);
         Assert.True(detailValue.Line > detailLabel.Line);
         Assert.True(detailValue.Character >= detailLabel.Character);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
     }
 
     [Theory]
@@ -46,19 +49,33 @@ public sealed class StatementOperationSafetyTests
     [InlineData("Use(Extensions.Get(Extensions.Get(1 + 1)))", "", "")]
     public async Task ResolvedBindingsAndExplicitCallerConstantsHaveSavedFixes(string expression, string imports, string declarations)
     {
-        var source = imports + "static class Extensions { public static int Get(this int x, int optional=0) => x; } class C { static int Use(int x)=>x; "
-            + declarations + " static int M() { return " + expression + "; } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, (await StatementOperationTestFixture.Diagnostics(document))[0]);
-        Assert.NotEmpty(actions);
-        foreach (var action in actions)
-        {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, action.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(changed);
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        var source = imports
+            + "static class Extensions { public static int Get(this int x, int optional=0) => x; } class C { static int Use(int x)=>x; "
+            + declarations
+            + " static int M() { return "
+            + expression
+            + "; } }";
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                span: null,
+                StatementOperationCodeFixProvider.ExpandKey,
+                StatementOperationCodeFixProvider.ExtractKey);
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        await test
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -66,10 +83,13 @@ public sealed class StatementOperationSafetyTests
     [InlineData("Use(Get())")]
     public async Task ReducedReceiverAndOmittedCallerDefaultsDoNotCountAsArguments(string expression)
     {
-        var source = "using System.Runtime.CompilerServices; static class Extensions { public static int Get(this int x, int optional=0)=>x; } class C { static int Use(int x)=>x; static int Get([CallerLineNumber] int line=0)=>line; static int M()=>" + expression + "; }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        var source = "using System.Runtime.CompilerServices; static class Extensions { public static int Get(this int x, int optional=0)=>x; } class C { static int Use(int x)=>x; static int Get([CallerLineNumber] int line=0)=>line; static int M()=>"
+            + expression
+            + "; }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -78,43 +98,80 @@ public sealed class StatementOperationSafetyTests
     [InlineData("Use((a ?? Get(1).ToString()).Length)", "static int Get(int x)=>x;")]
     public async Task AffectedCallerAndUnknownValueShapesAreIndividualSkips(string expression, string declarations)
     {
-        var document = StatementOperationTestFixture.Document("class C { static int Use(int x)=>x; " + declarations + " static int M(string? a)=>" + expression + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        var source = "class C { static int Use(int x)=>x; "
+            + declarations
+            + " static int M(string? a)=>"
+            + expression
+            + "; }";
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Fact]
     public async Task OutVariableUsedLaterKeepsItsOriginalScopeThroughExpansion()
     {
-        const string source = "class C { static int Use(int x)=>x; static int M(string text) { int result = Use(int.TryParse(text, out var value) ? value : 0); return result + value; } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(StatementOperationCodeFixProvider.ExpandKey, Assert.Single(actions).EquivalenceKey);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExpandKey));
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var nested = TestSpan.Create("int.TryParse(text, out var value) ? value : 0");
+        var source = $$"""
+            class C
+            {
+                static int Use(int x) => x;
+                static int M(string text)
+                {
+                    int result = Use({{nested}});
+                    return result + value;
+                }
+            }
+            """;
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule, nested)
+            .ExpectFixes(
+                StatementOperationAnalyzer.ConditionalRule,
+                nested,
+                StatementOperationCodeFixProvider.ExpandKey)
+            .Fix(StatementOperationAnalyzer.ConditionalRule, StatementOperationCodeFixProvider.ExpandKey).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task MutableStructReceiverStaysAtTheOriginalCallLocation()
     {
-        const string source = "struct S { public void Use(int x) { } } class C { static int Get(int x)=>x; static void M(ref S value) { value.Use(Get(Get(1 + 1))); } }";
-        var document = StatementOperationTestFixture.Document(source);
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(StatementOperationCodeFixProvider.ExtractKey, Assert.Single(actions).EquivalenceKey);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExtractKey));
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var nested = TestSpan.Create("Get(Get(1 + 1))");
+        var source = $$"""
+            struct S { public void Use(int x) { } }
+            class C
+            {
+                static int Get(int x) => x;
+                static void M(ref S value) { value.Use({{nested}}); }
+            }
+            """;
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                nested,
+                StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task BrokenSourceDoesNotCrashTheAnalyzer()
     {
-        var document = StatementOperationTestFixture.Document("class C { int M() => Missing(Get(,)); }");
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .AllowCompilerErrors()
+            .WithSource("class C { int M() => Missing(Get(,)); }")
+            .RunAsync();
     }
 
     [Theory]
@@ -122,24 +179,35 @@ public sealed class StatementOperationSafetyTests
     [InlineData(StatementOperationCodeFixProvider.ExpandKey)]
     public async Task FormattingHonorsEditorconfigAndSavedNewlines(string key)
     {
-        const string source = "class C\r\n{\r\n    static int Use(int x) => x;\r\n    static int Get(int x) => x;\r\n    static int M(int a,int b,int c)\r\n    {\r\n        return Use(Get(Get((a+b)*c)));\r\n    }\r\n}\r\n";
-        var document = StatementOperationTestFixture.Document(source, "root = true\n[*.cs]\nindent_style = tab\nindent_size = 4\nend_of_line = lf\ncsharp_new_line_before_open_brace = all\n");
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, key));
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("\n\t", text);
-        await StatementOperationTestFixture.Compiles(changed);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var nested = TestSpan.Create("Get(Get((a+b)*c))");
+        var source = "class C\r\n{\r\n    static int Use(int x) => x;\r\n    static int Get(int x) => x;\r\n    static int M(int a,int b,int c)\r\n    {\r\n        return Use("
+            + nested
+            + ");\r\n    }\r\n}\r\n";
+
+        var outcome = await Fixes.StatementOperations()
+            .WithEditorConfig("root = true\n[*.cs]\nindent_style = tab\nindent_size = 4\nend_of_line = lf\ncsharp_new_line_before_open_brace = all\n")
+            .WithSource(source)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .Fix(StatementOperationAnalyzer.NestedRule, key).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("\n\t", outcome.Text);
     }
 
     [Fact]
     public async Task UnrecognisedEndOfLineKeepsTheSavedNewlines()
     {
         const string source = "class C\r\n{\r\n    static int Use(int x) => x;\r\n    static int Get(int x) => x;\r\n    static int M(int a,int b,int c)\r\n    {\r\n        return Use(Get(Get((a+b)*c)));\r\n    }\r\n}\r\n";
-        var document = StatementOperationTestFixture.Document(source, "root = true\n[*.cs]\nend_of_line = unset\n");
-        var changed = await StatementOperationTestFixture.Reparse(
-            await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExtractKey));
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.NotEqual(source, text);
-        Assert.DoesNotContain("\n", text.Replace("\r\n", ""));
+
+        var outcome = await Fixes.StatementOperations()
+            .WithEditorConfig("root = true\n[*.cs]\nend_of_line = unset\n")
+            .WithSource(source)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle()
+            .RunAsync();
+
+        Assert.NotEqual(source, outcome.Text);
+        Assert.DoesNotContain("\n", outcome.Text.Replace("\r\n", ""));
     }
 }

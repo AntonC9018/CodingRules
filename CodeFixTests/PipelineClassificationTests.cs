@@ -1,11 +1,7 @@
-using System;
-using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -13,6 +9,7 @@ namespace CodingRules;
 public sealed class PipelineClassificationTests
 {
     private const string Prelude = "using System; using System.Linq; using System.Collections.Generic; using System.Collections.Immutable; class C { static int F(int x)=>x; sealed record Item(int Id, int Name); ";
+
     [Theory]
     [InlineData("xs.Select(x=>x)")]
     [InlineData("xs.Select(x=>x+1)")]
@@ -36,32 +33,43 @@ public sealed class PipelineClassificationTests
     [InlineData("xs.Select(x=>{if(x>0){if(x<10)return 1;}return 0;})")]
     public async Task SimpleLinearAndIndependentStagesAreAllowed(string expression)
     {
-        var document = PipelineTestFixture.Document(Prelude + "static int Get()=>1; static object M(int[] xs)=>" + expression + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(Prelude + "static int Get()=>1; static object M(int[] xs)=>" + expression + "; }")
+            .RunAsync();
     }
+
     [Theory]
-    [InlineData("xs.Select(x=>new Item(F(F(x)),x))", "CR0400")]
-    [InlineData("xs.Select((x,i)=>new Item(F(F(x)),i))", "CR0400")]
-    [InlineData("Enumerable.Select(xs,static x=>new Item(F(F(x)),x))", "CR0400")]
-    [InlineData("xs.ToImmutableArray().Select(x=>new Item(F(F(x)),x))", "CR0400")]
-    [InlineData("xs.Select(x=>(F(F(F(x))),x))", "CR0400")]
-    [InlineData("xs.Select(x=>new Box { A=F(F(F(x))), B=x })", "CR0400")]
-    public async Task ComposedExpressionsHaveSavedSourceFixes(string expression, string id)
+    [InlineData("xs.Select(x=>new Item(F(F(x)),x))")]
+    [InlineData("xs.Select((x,i)=>new Item(F(F(x)),i))")]
+    [InlineData("Enumerable.Select(xs,static x=>new Item(F(F(x)),x))")]
+    [InlineData("xs.ToImmutableArray().Select(x=>new Item(F(F(x)),x))")]
+    [InlineData("xs.Select(x=>(F(F(F(x))),x))")]
+    [InlineData("xs.Select(x=>new Box { A=F(F(F(x))), B=x })")]
+    public async Task ComposedExpressionsHaveSavedSourceFixes(string expression)
     {
-        var document = PipelineTestFixture.Document(Prelude + "sealed class Box { public int A { get; set; } public int B { get; set; } } static object M(int[] xs)=>" + expression + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await PipelineTestFixture.Diagnostics(document));
-        Assert.Equal(id, diagnostic.Id);
-        var actions = await PipelineTestFixture.Actions(document, diagnostic);
-        Assert.Equal(2, actions.Count);
-        foreach (var action in actions)
-        {
-            var changed = await PipelineTestFixture.Fix(document, action.EquivalenceKey!);
-            Assert.Empty(await PipelineTestFixture.Diagnostics(changed));
-            if (id == "CR0400") Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        }
+        var source = Prelude + "sealed class Box { public int A { get; set; } public int B { get; set; } } static object M(int[] xs)=>" + expression + "; }";
+        await Fixes.Pipelines()
+            .WithSource(source)
+            .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule)
+            .ExpectFixes(
+                PipelineAnalyzer.ProjectionRule,
+                span: null,
+                PipelineCodeFixProvider.ExtractKey,
+                PipelineCodeFixProvider.BlockKey)
+            .RunAsync();
+
+        var test = Fixes.Pipelines()
+            .WithAdditionalAnalyzers(new StatementOperationAnalyzer())
+            .WithSource(source);
+        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).OnSingle());
+        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle());
     }
+
+    private static async Task ExpectClean(CodeFixChain<DefaultVerifier> chain)
+    {
+        await chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
+    }
+
     [Fact]
     public void StageExtractionRuleIsNotRegistered()
     {
@@ -73,13 +81,16 @@ public sealed class PipelineClassificationTests
     [Fact]
     public async Task BlockFixKeepsComputedStagesInTheLambda()
     {
-        var document = PipelineTestFixture.Document(Prelude + "static object M(int[] xs)=>xs.Select(x=>F(F(F(x)))+1); }");
-        var changed = await PipelineTestFixture.Fix(document, PipelineCodeFixProvider.BlockKey);
-        var root = await changed.GetSyntaxRootAsync();
+        var outcome = await Fixes.Pipelines()
+            .WithAdditionalAnalyzers(new StatementOperationAnalyzer())
+            .WithSource(Prelude + "static object M(int[] xs)=>xs.Select(x=>F(F(F(x)))+1); }")
+            .Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
 
-        Assert.Empty(root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax>());
-        Assert.Empty(await PipelineTestFixture.Diagnostics(changed));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+        var root = await outcome.Document.GetSyntaxRootAsync();
+        Assert.Empty(root!.DescendantNodes().OfType<LocalFunctionStatementSyntax>());
     }
 
     [Theory]
@@ -107,14 +118,18 @@ public sealed class PipelineClassificationTests
     [InlineData("xs.ToImmutableSortedDictionary(x=>x,x=>x+1,Comparer<int>.Default,EqualityComparer<int>.Default)")]
     public async Task ActualMaterializerOverloadMatrix(string expression)
     {
-        var document = PipelineTestFixture.Document(Prelude + "static object M(int[] xs)=>" + expression + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Equal("CR0402", Assert.Single(await PipelineTestFixture.Diagnostics(document)).Id);
-        var changed = await PipelineTestFixture.Fix(document, PipelineCodeFixProvider.SelectorsKey);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(changed));
-        Assert.Contains("keySelector:", (await changed.GetTextAsync()).ToString());
-        Assert.Contains("elementSelector:", (await changed.GetTextAsync()).ToString());
+        var outcome = await Fixes.Pipelines()
+            .WithSource(Prelude + "static object M(int[] xs)=>" + expression + "; }")
+            .ExpectDiagnostic(PipelineAnalyzer.SelectorsRule)
+            .Fix(PipelineAnalyzer.SelectorsRule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("keySelector:", outcome.Text);
+        Assert.Contains("elementSelector:", outcome.Text);
     }
+
     [Theory]
     [InlineData("xs.ToDictionary(keySelector:x=>x,elementSelector:x=>x)")]
     [InlineData("xs.ToImmutableDictionary(keySelector:x=>x,elementSelector:x=>x)")]
@@ -125,10 +140,11 @@ public sealed class PipelineClassificationTests
     [InlineData("ImmutableDictionary<int,int>.Empty.ToBuilder().ToImmutableDictionary()")]
     public async Task ExplicitSelectorsAndUnprovedIdentityFastPathsAreAllowed(string expression)
     {
-        var document = PipelineTestFixture.Document(Prelude + "static object M(int[] xs,IEnumerable<KeyValuePair<int,int>> pairs)=>" + expression + "; }");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(Prelude + "static object M(int[] xs,IEnumerable<KeyValuePair<int,int>> pairs)=>" + expression + "; }")
+            .RunAsync();
     }
+
     [Theory]
     [InlineData(false,"netstandard.dll")]
     [InlineData(true,"netstandard.dll")]
@@ -138,10 +154,12 @@ public sealed class PipelineClassificationTests
     {
         var source = "using System.Linq; class C { static int F(int x)=>x; static object M(int[] xs)=>xs.Select(x=>F(F(F(x)))+1); }"
             + (shadow ? "namespace System.Linq {static class Enumerable{public static System.Collections.Generic.IEnumerable<int> Select(this int[] xs,System.Func<int,int> selector)=>xs;}}" : "");
-        var tree = CSharpSyntaxTree.ParseText(source);
-        var compilation = CSharpCompilation.Create("Test", new[] { tree }, new[] { MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "References",reference)) }, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new PipelineAnalyzer())).GetAnalyzerDiagnosticsAsync();
-        if (shadow) Assert.Empty(diagnostics); else Assert.Equal("CR0400", Assert.Single(diagnostics).Id);
+        var path = Path.Combine(AppContext.BaseDirectory, "References", reference);
+        var project = RoslynTestProject.Referencing(MetadataReference.CreateFromFile(path));
+
+        await Analyzers.For<PipelineAnalyzer>(project)
+            .WithSource(source)
+            .ExpectDiagnosticCount(PipelineAnalyzer.ProjectionRule, shadow ? 0 : 1)
+            .RunAsync();
     }
 }

@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -18,14 +17,18 @@ public sealed class InlineConditionClassificationTests
     public async Task EachReasonHasBothTerminatingFixes(string expression, string id)
     {
         // Expansion applies to a whole returned condition, so both fixes apply there.
-        var document = InlineConditionTestFixture.Document("class C { bool M(int a, int b, bool ready, string text) { return " + expression + "; } }");
-        Assert.Equal(id, Assert.Single(await InlineConditionTestFixture.Diagnostics(document)).Id);
-        foreach (var key in new[] { InlineConditionCodeFixProvider.ExtractKey, InlineConditionCodeFixProvider.ExpandKey })
-        {
-            var changed = await InlineConditionTestFixture.Fix(document, key);
-            await InlineConditionTestFixture.Compiles(changed);
-            Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
-        }
+        var condition = TestSpan.Create(expression);
+        var test = Fixes.InlineConditions()
+            .WithSource("class C { bool M(int a, int b, bool ready, string text) { return " + condition + "; } }")
+            .ExpectDiagnostic(id, condition)
+            .ExpectFixes(
+                id,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey,
+                InlineConditionCodeFixProvider.ExpandKey);
+
+        await ExpectClean(test.Fix(id, InlineConditionCodeFixProvider.ExtractKey).On(condition));
+        await ExpectClean(test.Fix(id, InlineConditionCodeFixProvider.ExpandKey).On(condition));
     }
 
     [Theory]
@@ -46,7 +49,9 @@ public sealed class InlineConditionClassificationTests
     public async Task ConservativeInvariantAndUnknownNegatives(string expression)
     {
         var source = "class C { bool Unknown(double x) => true; void M(double x, double a, double b, bool ready, string? text) { if (" + expression + ") { } } }";
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(source)));
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -54,13 +59,22 @@ public sealed class InlineConditionClassificationTests
     [InlineData("text.StartsWith(\"a\") || text.StartsWith(\"b\") || text.StartsWith(\"c\")", "CR0204", "CR0201")]
     public async Task DisablingHigherReasonExposesEnabledLowerReason(string expression, string disabled, string expected)
     {
-        var source = "class C { void M(bool ready, int b, string text) { if (" + expression + ") { } } }";
-        var config = "root = true\n[*]\ndotnet_diagnostic." + disabled + ".severity = none\n";
-        var diagnostics = await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(source, config));
-        Assert.Equal(expected, Assert.Single(diagnostics).Id);
-        config += string.Join("\n", new[] { "CR0200", "CR0201", "CR0202", "CR0203", "CR0204" }
-            .Select(id => "dotnet_diagnostic." + id + ".severity = none"));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(source, config)));
+        var condition = TestSpan.Create(expression);
+        var config = $"root = true\n[*]\ndotnet_diagnostic.{disabled}.severity = none\n";
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithEditorConfig(config)
+            .WithSource("class C { void M(bool ready, int b, string text) { if (" + condition + ") { } } }")
+            .ExpectDiagnostic(expected, condition)
+            .RunAsync();
+
+        var allDisabled = config + string.Join(
+            "\n",
+            new[] { "CR0200", "CR0201", "CR0202", "CR0203", "CR0204" }
+                .Select(id => $"dotnet_diagnostic.{id}.severity = none"));
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithEditorConfig(allDisabled)
+            .WithSource("class C { void M(bool ready, int b, string text) { if (" + expression + ") { } } }")
+            .RunAsync();
     }
 
     public static IEnumerable<object[]> UnsafeRoots()
@@ -79,7 +93,13 @@ public sealed class InlineConditionClassificationTests
     [MemberData(nameof(UnsafeRoots))]
     public async Task UnsafeIndividualCasesHaveNoDiagnostic(string source)
     {
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(source)));
+        var test = Analyzers.For<InlineConditionAnalyzer>().WithSource(source);
+        if (source.Contains("out var n", StringComparison.Ordinal))
+        {
+            test = test.AllowCompilerErrors();
+        }
+
+        await test.RunAsync();
     }
 
     [Theory]
@@ -87,13 +107,19 @@ public sealed class InlineConditionClassificationTests
     [InlineData("!int.TryParse(text, out var n) || n <= 0", "return;", "System.Console.WriteLine(n);")]
     public async Task OutDeclarationKeepsBodyAndLaterScope(string condition, string body, string later)
     {
-        var document = InlineConditionTestFixture.Document("class C { void M(string text) { if (" + condition + ") { " + body + " } " + later + " } }");
-        var diagnostic = Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        Assert.Equal("CR0203", diagnostic.Id);
-        var action = Assert.Single(await InlineConditionTestFixture.Actions(document, diagnostic));
-        Assert.Equal(InlineConditionCodeFixProvider.ExpandKey, action.EquivalenceKey);
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExpandKey);
-        await InlineConditionTestFixture.Compiles(changed);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
+        var site = TestSpan.Create(condition);
+        await Fixes.InlineConditions()
+            .WithSource("class C { void M(string text) { if (" + site + ") { " + body + " } " + later + " } }")
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, site)
+            .ExpectFixes(InlineConditionAnalyzer.OperationsRule, site, InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(site)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+    }
+
+    private static async Task ExpectClean(CodeFixChain<DefaultVerifier> chain)
+    {
+        await chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
     }
 }

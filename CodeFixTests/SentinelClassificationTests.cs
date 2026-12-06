@@ -1,5 +1,5 @@
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -13,11 +13,13 @@ public sealed class SentinelClassificationTests
     [InlineData("private protected", "new System.Collections.Generic.List<string>().LastIndexOf(text)")]
     public async Task OwnedApiUsesDeclaredVisibilityAndActualSearchContracts(string visibility, string result)
     {
-        var document = SentinelTestFixture.Document($"class Outer {{ private class C {{ {visibility} int Find(string text) => {result}; }} }}");
-        var diagnostic = Assert.Single(await SentinelTestFixture.Diagnostics(document));
-        Assert.Equal(DiagnosticIds.PrimitiveSentinelReturn, diagnostic.Id);
-        Assert.Equal("int", (await document.GetTextAsync()).ToString(diagnostic.Location.SourceSpan));
-        Assert.Empty(await SentinelTestFixture.Actions(document, diagnostic));
+        var returnType = TestSpan.Create("int");
+
+        await Fixes.Sentinels()
+            .WithSource($"class Outer {{ private class C {{ {visibility} {returnType} Find(string text) => {result}; }} }}")
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ApiRule, returnType)
+            .ExpectNoFix(PrimitiveSentinelAnalyzer.ApiRule, returnType)
+            .RunAsync();
     }
 
     [Theory]
@@ -28,8 +30,11 @@ public sealed class SentinelClassificationTests
     [InlineData("public static implicit operator int(C a) => \"abc\".IndexOf('x');")]
     public async Task ApiHosts(string member)
     {
-        var diagnostic = Assert.Single(await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document("class C { " + member + " }")));
-        Assert.Equal(DiagnosticIds.PrimitiveSentinelReturn, diagnostic.Id);
+        var returnType = TestSpan.Create("int");
+
+        await Analyze(("class C { " + member + " }").Mark(returnType))
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ApiRule, returnType)
+            .RunAsync();
     }
 
     [Theory]
@@ -46,7 +51,9 @@ public sealed class SentinelClassificationTests
     [InlineData("private int A() => B(); private int B() => A(); public int Find() => A();")]
     [InlineData("public async System.Threading.Tasks.Task<int> Find(string text) { await System.Threading.Tasks.Task.Yield(); return text.IndexOf('x'); }")]
     public async Task NoLiteralNameOrTransformedResultHeuristics(string member)
-        => Assert.Empty(await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document("class C { " + member + " }")));
+    {
+        await Analyze("class C { " + member + " }").RunAsync();
+    }
 
     [Theory]
     [InlineData("return Search(values, target);")]
@@ -59,11 +66,15 @@ public sealed class SentinelClassificationTests
     [InlineData("var value = Search(values, target); if (value == 1) throw new System.Exception(); return value;")]
     public async Task ProvenHelpersNeedAnExplicitSentinelReturn(string body)
     {
-        var document = SentinelTestFixture.Document("class C { " + SentinelTestFixture.Loop + " private int Forward(string[] values, string target) { " + body + " } }");
-        var diagnostic = Assert.Single(await SentinelTestFixture.Diagnostics(document));
-        Assert.Equal(DiagnosticIds.UncheckedHelperSentinel, diagnostic.Id);
-        var changed = await SentinelTestFixture.Fix(document, diagnostic);
-        Assert.Empty(await SentinelTestFixture.Diagnostics(changed));
+        var source = "class C { " + SentinelSources.Loop + " private int Forward(string[] values, string target) { " + body + " } }";
+
+        await Fixes.Sentinels()
+            .WithSource(source)
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ForwardRule)
+            .Fix(PrimitiveSentinelAnalyzer.ForwardRule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -75,32 +86,59 @@ public sealed class SentinelClassificationTests
     [InlineData("if (value < 0) throw new System.Exception(); return value;")]
     public async Task FlowRefinesBothDirectionsAndThrowingAbsence(string body)
     {
-        var document = SentinelTestFixture.Document("class C { " + SentinelTestFixture.Loop + " private int Forward(string[] values, string target) { var value = Search(values, target); " + body + " } }");
-        Assert.Empty(await SentinelTestFixture.Diagnostics(document));
+        var source = "class C { " + SentinelSources.Loop
+            + " private int Forward(string[] values, string target) { var value = Search(values, target); " + body + " } }";
+
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
     public async Task SuccessOnlySummaryDoesNotPropagateAbsence()
     {
-        var document = SentinelTestFixture.Document("class C { " + SentinelTestFixture.Loop + " private int Found(string[] values, string target) { var value = Search(values, target); if (value < 0) throw new System.Exception(); return value; } public int Find(string[] values, string target) => Found(values, target); private int Forward(string[] values, string target) => Found(values, target); }");
-        Assert.Empty(await SentinelTestFixture.Diagnostics(document));
+        var source = "class C { " + SentinelSources.Loop
+            + " private int Found(string[] values, string target) { var value = Search(values, target); if (value < 0) throw new System.Exception(); return value; }"
+            + " public int Find(string[] values, string target) => Found(values, target);"
+            + " private int Forward(string[] values, string target) => Found(values, target); }";
+
+        await Analyze(source).RunAsync();
     }
 
     [Fact]
     public async Task ApiOwnerDominatesAndSeverityNoneExposesForwarding()
     {
-        var source = "class C { " + SentinelTestFixture.Loop + " public int Find(string[] values, string target) => Search(values, target); }";
-        Assert.Equal(DiagnosticIds.PrimitiveSentinelReturn, Assert.Single(await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document(source))).Id);
-        var document = SentinelTestFixture.Document(source, "root = true\n[*.cs]\ndotnet_diagnostic.CR0600.severity = none\n");
-        Assert.Equal(DiagnosticIds.UncheckedHelperSentinel, Assert.Single(await SentinelTestFixture.Diagnostics(document)).Id);
+        var returnType = TestSpan.Create("int");
+        var searchCall = TestSpan.Create("Search(values, target)");
+
+        await Analyze($"class C {{ {SentinelSources.Loop} public {returnType} Find(string[] values, string target) => Search(values, target); }}")
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ApiRule, returnType)
+            .RunAsync();
+
+        await Analyze($"class C {{ {SentinelSources.Loop} public int Find(string[] values, string target) => {searchCall}; }}")
+            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0600.severity = none\n")
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ForwardRule, searchCall)
+            .RunAsync();
     }
 
     [Fact]
     public async Task PartialDeclarationReportsOnceAtSharedReturnType()
     {
-        var document = SentinelTestFixture.Document("partial class C { public partial int Find(string text); public partial int Find(string text) { var result = text.IndexOf('x'); if (result < 0) return -1; return result; } }");
-        var diagnostic = Assert.Single(await SentinelTestFixture.Diagnostics(document));
-        Assert.Equal((await document.GetTextAsync()).ToString().IndexOf("int Find"), diagnostic.Location.SourceSpan.Start);
+        var returnType = TestSpan.Create("int");
+        var source = $$"""
+            partial class C
+            {
+                public partial {{returnType}} Find(string text);
+                public partial int Find(string text)
+                {
+                    var result = text.IndexOf('x');
+                    if (result < 0) return -1;
+                    return result;
+                }
+            }
+            """;
+
+        await Analyze(source)
+            .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ApiRule, returnType)
+            .RunAsync();
     }
 
     [Theory]
@@ -111,7 +149,14 @@ public sealed class SentinelClassificationTests
     [InlineData("var value = Search(values, target); while (value < 0) return -1; return value;")]
     public async Task UnknownProvenanceIsSkipped(string body)
     {
-        var source = "class C { " + SentinelTestFixture.Loop + " static void Mutate(ref int value) { value++; } private int Forward(string[] values, string target) { " + body + " } }";
-        Assert.Empty(await SentinelTestFixture.Diagnostics(SentinelTestFixture.Document(source)));
+        var source = "class C { " + SentinelSources.Loop
+            + " static void Mutate(ref int value) { value++; } private int Forward(string[] values, string target) { " + body + " } }";
+
+        await Analyze(source).RunAsync();
+    }
+
+    private static AnalyzerTestBuilder<PrimitiveSentinelAnalyzer, DefaultVerifier> Analyze(string source)
+    {
+        return Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview).WithSource(source);
     }
 }

@@ -1,9 +1,8 @@
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis.CodeActions;
+using System.Reflection;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -18,7 +17,8 @@ public sealed partial class StringConcatenationTests
     [InlineData("Next(\"a\") + Fail() + Next(\"skipped\")", "a,throw|failed")]
     public async Task PreservesLeftToRightEvaluationNullsAndExceptions(string expression, string expected)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var span = TestSpan.Create(expression);
+        var source = """
             using System;
             using System.Collections.Generic;
             public static class C
@@ -35,12 +35,17 @@ public sealed partial class StringConcatenationTests
                     return string.Join("|", string.Join(",", trace), result);
                 }
             }
-            """.Replace("EXPRESSION", expression));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Single(await Diagnostics(document));
-        document = await FixAll(document);
-        Assert.Empty(await Diagnostics(document));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
+            """.Replace("EXPRESSION", expression).Mark(span);
+
+        await StringConcatenations()
+            .WithSource(source)
+            .ExpectOutput(expected)
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span)
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Theory]
@@ -50,7 +55,8 @@ public sealed partial class StringConcatenationTests
     [InlineData("\"\\0\\u2028\\u2029\"")]
     public async Task PreservesRegularVerbatimAndRawLiteralValues(string literal)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var span = TestSpan.Create($"{literal} + text + {literal}");
+        var source = """
             public static class C
             {
                 public static string Run()
@@ -59,44 +65,55 @@ public sealed partial class StringConcatenationTests
                     return LITERAL + text + LITERAL;
                 }
             }
-            """.Replace("LITERAL", literal));
-        var expected = await StatementOperationTestFixture.Run(document);
-        Assert.Single(await Diagnostics(document));
-        document = await FixAll(document);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Empty(await Diagnostics(document));
+            """.Replace("LITERAL", literal).Mark(span);
+
+        await StringConcatenations()
+            .WithSource(source)
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span)
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Fact]
     public async Task PreservesSelectedStringOverloadAgainstHandlerAndFormattableAlternatives()
     {
-        var document = StatementOperationTestFixture.Document("""
-            using System;
-            using System.Runtime.CompilerServices;
-            [InterpolatedStringHandler]
-            public ref struct Handler
-            {
-                public Handler(int literalLength, int formattedCount) { }
-                public void AppendLiteral(string value) { }
-                public void AppendFormatted<T>(T value) { }
-            }
-            public static class C
-            {
-                static string Choose(string value) => value;
-                static string Choose(Handler value) => "handler";
-                static string Choose(FormattableString value) => "formattable";
-                static string Choose(object value) => "object";
-                static string Next() => "file";
-                public static string Run() => Choose(Next() + ".lock");
-            }
-            """);
-        Assert.Equal("file.lock", await StatementOperationTestFixture.Run(document));
-        Assert.Single(await Diagnostics(document));
-        var bindings = await Bindings(document);
-        document = await FixAll(document);
-        Assert.Empty(await Diagnostics(document));
-        Assert.Equal(bindings, await Bindings(document));
-        Assert.Equal("file.lock", await StatementOperationTestFixture.Run(document));
+        var span = TestSpan.Create("Next() + \".lock\"");
+        var test = StringConcatenations()
+            .WithSource($$"""
+                using System;
+                using System.Runtime.CompilerServices;
+                [InterpolatedStringHandler]
+                public ref struct Handler
+                {
+                    public Handler(int literalLength, int formattedCount) { }
+                    public void AppendLiteral(string value) { }
+                    public void AppendFormatted<T>(T value) { }
+                }
+                public static class C
+                {
+                    static string Choose(string value) => value;
+                    static string Choose(Handler value) => "handler";
+                    static string Choose(FormattableString value) => "formattable";
+                    static string Choose(object value) => "object";
+                    static string Next() => "file";
+                    public static string Run() => Choose({{span}});
+                }
+                """)
+            .ExpectOutput("file.lock")
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span);
+
+        var original = await test.RunAsync();
+        var fixedOutcome = await test
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Equal(await Bindings(original.Document), await Bindings(fixedOutcome.Document));
     }
 
     [Theory]
@@ -104,7 +121,8 @@ public sealed partial class StringConcatenationTests
     [InlineData(true, "gate:True,next,append:file.lock")]
     public async Task KeepsConcatenationInsideGatedAndShortCircuitingHandler(bool enabled, string expected)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var span = TestSpan.Create("Next() + \".lock\"");
+        var source = """
             using System.Collections.Generic;
             using System.Runtime.CompilerServices;
             [InterpolatedStringHandler]
@@ -127,14 +145,22 @@ public sealed partial class StringConcatenationTests
                     return string.Join(",", Trace);
                 }
             }
-            """.Replace("ENABLED", enabled ? "true" : "false"));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Single(await Diagnostics(document));
-        var bindings = await Bindings(document);
-        document = await FixAll(document);
-        Assert.Empty(await Diagnostics(document));
-        Assert.Equal(bindings, await Bindings(document));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
+            """.Replace("ENABLED", enabled ? "true" : "false").Mark(span);
+
+        var test = StringConcatenations()
+            .WithSource(source)
+            .ExpectOutput(expected)
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span);
+
+        var original = await test.RunAsync();
+        var fixedOutcome = await test
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Equal(await Bindings(original.Document), await Bindings(fixedOutcome.Document));
     }
 
     [Theory]
@@ -144,7 +170,7 @@ public sealed partial class StringConcatenationTests
     [InlineData("file + (file = \"changed\")", "filechanged")]
     public async Task PreservesReceiverGroupingAndComplexStringOperands(string expression, string expected)
     {
-        var document = StatementOperationTestFixture.Document("""
+        var source = """
             public static class C
             {
                 public static string Run()
@@ -153,27 +179,39 @@ public sealed partial class StringConcatenationTests
                     return EXPRESSION;
                 }
             }
-            """.Replace("EXPRESSION", expression));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Single(await Diagnostics(document));
-        document = await FixAll(document);
-        Assert.Empty(await Diagnostics(document));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
+            """.Replace("EXPRESSION", expression);
+
+        await StringConcatenations()
+            .WithSource(source)
+            .ExpectOutput(expected)
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule)
+            .Fix(StringConcatenationAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 
     [Fact]
     public async Task SingleActionIsExportedAndIdempotentAfterSaving()
     {
-        var document = StatementOperationTestFixture.Document("class C { string M(string file) => file + \".lock\"; }");
-        var diagnostic = Assert.Single(await Diagnostics(document));
-        var actions = new System.Collections.Generic.List<CodeAction>();
-        await new StringConcatenationCodeFixProvider().RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic,
-            (action, _) => actions.Add(action), CancellationToken.None));
-        var operation = Assert.Single((await Assert.Single(actions).GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        document = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-        await StatementOperationTestFixture.Compiles(document);
-        var root = await document.GetSyntaxRootAsync();
+        Assert.NotNull(typeof(StringConcatenationCodeFixProvider).GetCustomAttribute<ExportCodeFixProviderAttribute>());
+        var span = TestSpan.Create("file + \".lock\"");
+        var outcome = await StringConcatenations()
+            .WithSource($$"""class C { string M(string file) => {{span}}; }""")
+            .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, span)
+            .ExpectFixes(StringConcatenationAnalyzer.Rule, span, DiagnosticIds.StringConcatenation)
+            .Fix(StringConcatenationAnalyzer.Rule).On(span)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var root = await outcome.Document.GetSyntaxRootAsync();
         Assert.Single(root!.DescendantNodes().OfType<InterpolatedStringExpressionSyntax>());
-        Assert.Empty(await Diagnostics(document));
+    }
+
+    private static CodeFixTestBuilder<StringConcatenationAnalyzer, StringConcatenationCodeFixProvider, DefaultVerifier> StringConcatenations()
+    {
+        return Fixes.For<StringConcatenationAnalyzer, StringConcatenationCodeFixProvider>(Projects.Preview);
     }
 }

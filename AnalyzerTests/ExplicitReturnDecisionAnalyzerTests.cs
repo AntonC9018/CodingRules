@@ -374,6 +374,6 @@ public sealed class ExplicitReturnDecisionAnalyzerTests
 
     private static AnalyzerTestBuilder<ExplicitReturnDecisionAnalyzer, DefaultVerifier> Builder()
     {
-        return AnalyzerTestBuilder.For<ExplicitReturnDecisionAnalyzer, DefaultVerifier>();
+        return Analyzers.For<ExplicitReturnDecisionAnalyzer>(Projects.CSharp12);
     }
 }

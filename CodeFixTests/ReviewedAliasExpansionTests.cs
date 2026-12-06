@@ -1,4 +1,4 @@
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -8,7 +8,9 @@ public sealed class ReviewedAliasExpansionTests
     [Fact]
     public async Task ReadOnlyCapturedClosureKeepsUnchangedArgumentsAsOriginalIdentifiers()
     {
-        const string source = """
+        var argument = TestSpan.Create("int.Parse(\"7\".Trim())");
+        var outcome = await ExpandSingle(
+            $$"""
             using System;
             class C
             {
@@ -23,23 +25,21 @@ public sealed class ReviewedAliasExpansionTests
                     string course = "course";
                     string[] groups = ["group"];
                     Action inspect = () => { _ = reporter; _ = course; _ = groups; };
-                    return Use(reporter, course, groups, inspect, int.Parse("7".Trim()));
+                    return Use(reporter, course, groups, inspect, {{argument}});
                 }
             }
-            """;
-        var document = StatementOperationTestFixture.Document(source);
-        var before = await StatementOperationTestFixture.Run(document);
-        var changed = await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExpandKey);
-        var changedText = (await changed.GetTextAsync()).ToString();
+            """,
+            argument);
 
-        Assert.Contains("Use(reporter, course, groups, inspect,", changedText);
-        Assert.Equal(before, await StatementOperationTestFixture.Run(await StatementOperationTestFixture.Reparse(changed)));
+        Assert.Contains("Use(reporter, course, groups, inspect,", outcome.Text);
     }
 
     [Fact]
     public async Task ExpansionSnapshotsLocalWrittenByCallableBetweenArguments()
     {
-        const string source = """
+        var argument = TestSpan.Create("Mutate(int.Parse(\"1\"))");
+        var outcome = await ExpandSingle(
+            $$"""
             class C
             {
                 static string Use(string first, string second) => first + ":" + second;
@@ -47,23 +47,21 @@ public sealed class ReviewedAliasExpansionTests
                 {
                     string value = "before";
                     string Mutate(int valueToIgnore) { value = "after"; return value; }
-                    return Use(value, Mutate(int.Parse("1")));
+                    return Use(value, {{argument}});
                 }
             }
-            """;
-        var document = StatementOperationTestFixture.Document(source);
-        var before = await StatementOperationTestFixture.Run(document);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-            document, StatementOperationCodeFixProvider.ExpandKey));
+            """,
+            argument);
 
-        Assert.Equal("before:after", before);
-        Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
+        Assert.Equal("before:after", outcome.OriginalOutput);
     }
 
     [Fact]
     public async Task ExpansionSnapshotsStructValueWrittenByCallableBetweenArguments()
     {
-        const string source = """
+        var argument = TestSpan.Create("Mutate(int.Parse(\"1\"))");
+        var outcome = await ExpandSingle(
+            $$"""
             struct Counter
             {
                 public int Value;
@@ -77,17 +75,23 @@ public sealed class ReviewedAliasExpansionTests
                 {
                     var counter = new Counter(10);
                     int Mutate(int valueToIgnore) { counter.Value = 50; return 2; }
-                    var result = Use(counter, Mutate(int.Parse("1")));
+                    var result = Use(counter, {{argument}});
                     return result + ":" + counter.Value;
                 }
             }
-            """;
-        var document = StatementOperationTestFixture.Document(source);
-        var before = await StatementOperationTestFixture.Run(document);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(
-            document, StatementOperationCodeFixProvider.ExpandKey));
+            """,
+            argument);
 
-        Assert.Equal("10:2:50", before);
-        Assert.Equal(before, await StatementOperationTestFixture.Run(changed));
+        Assert.Equal("10:2:50", outcome.OriginalOutput);
+    }
+
+    private static async Task<TestOutcome> ExpandSingle(string source, TestSpan argument)
+    {
+        return await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, argument)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(argument)
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

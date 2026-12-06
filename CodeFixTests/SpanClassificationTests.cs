@@ -1,9 +1,8 @@
-using System;
-using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -23,16 +22,17 @@ public sealed class SpanClassificationTests
     [InlineData("\"\\\"\\n\\0\" == text.TrimEnd()", "bool")]
     public async Task ExactImmediateCatalogueHasSavedCompliantAction(string expression, string type)
     {
-        var document = SpanTestFixture.Document("class C { const string Expected = \"a\"; static " + type + " F(string text) => " + expression + "; }");
-        var diagnostic = Assert.Single(await SpanTestFixture.Diagnostics(document));
-        Assert.Equal("CR0700", diagnostic.Id);
-        Assert.Contains(".Trim", (await document.GetTextAsync()).ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
-        var changed = await SpanTestFixture.Fix(document, diagnostic);
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed, all: true));
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("global::System.MemoryExtensions.AsSpan(text:", text);
-        Assert.DoesNotContain(".ToString(", text);
-        Assert.DoesNotContain("text.Trim", text);
+        var outcome = await Fixes.Spans()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfSpans())
+            .WithSource("class C { const string Expected = \"a\"; static " + type + " F(string text) => " + expression + "; }")
+            .Fix(SpanTextAnalyzer.Rule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("global::System.MemoryExtensions.AsSpan(text:", outcome.Text);
+        Assert.DoesNotContain(".ToString(", outcome.Text);
+        Assert.DoesNotContain("text.Trim", outcome.Text);
     }
 
     [Theory]
@@ -46,8 +46,12 @@ public sealed class SpanClassificationTests
     [InlineData("text.Trim() == other ? 1 : 0")]
     [InlineData("(object)text.Trim() == (object)\"a\" ? 1 : 0")]
     [InlineData("text?.Trim().Length ?? 0")]
-    public async Task OutsideFiniteCatalogueIsManual(string expression) => Assert.Empty(await SpanTestFixture.Diagnostics(
-        SpanTestFixture.Document("class C { static int F(string text, string other) => " + expression + "; }")));
+    public async Task OutsideFiniteCatalogueIsManual(string expression)
+    {
+        await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
+            .WithSource("class C { static int F(string text, string other) => " + expression + "; }")
+            .RunAsync();
+    }
 
     [Theory]
     [InlineData("class Text { public Text Trim() => this; public int Length => 0; } class C { int F(Text text) => text.Trim().Length; }")]
@@ -68,7 +72,14 @@ public sealed class SpanClassificationTests
     [InlineData("class C { int F(string text) => System.MemoryExtensions.Trim(System.MemoryExtensions.AsSpan(text)).Length; }")]
     [InlineData("class C { string F(string text) => System.MemoryExtensions.Trim(System.MemoryExtensions.AsSpan(text)).ToString(); }")]
     [InlineData("class C {\n#nullable enable\nstatic int field = \" a \".Trim().Length;\n#nullable disable\n}")]
-    public async Task UnsafeAndLookalikeRootsNeverPromiseAnAction(string source) => Assert.Empty(await SpanTestFixture.Diagnostics(SpanTestFixture.Document(source)));
+    public async Task UnsafeAndLookalikeRootsNeverPromiseAnAction(string source)
+    {
+        var project = Projects.CSharp12.WithCompilationOptions(options => options.WithAllowUnsafe(true));
+
+        await Analyzers.For<SpanTextAnalyzer>(project)
+            .WithSource(source)
+            .RunAsync();
+    }
 
     [Theory]
     [InlineData("2.0", 0)]
@@ -76,12 +87,25 @@ public sealed class SpanClassificationTests
     public async Task ActualNetstandardSurfaceControlsAvailability(string version, int expected)
     {
         var folder = NuGetTestPaths.GetNetstandardReferenceDirectory(version);
-        var document = SpanTestFixture.Document("class C { int A(string text) => text.Trim().Length; bool B(string text) => text.TrimStart() == \"a\"; int D(string text) => text.TrimEnd().Length; }");
-        document = document.Project.WithMetadataReferences(Directory.GetFiles(folder, "*.dll").Select(path => MetadataReference.CreateFromFile(path))).GetDocument(document.Id)!;
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Equal(expected, (await SpanTestFixture.Diagnostics(document)).Length);
-        while (!(await SpanTestFixture.Diagnostics(document)).IsEmpty) document = await SpanTestFixture.Fix(document);
-        Assert.Empty(await SpanTestFixture.Diagnostics(document));
+        var project = NetstandardProject(Directory.GetFiles(folder, "*.dll"));
+        const string source = "class C { int A(string text) => text.Trim().Length; bool B(string text) => text.TrimStart() == \"a\"; int D(string text) => text.TrimEnd().Length; }";
+
+        var test = Fixes.Spans()
+            .InProject(project)
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnosticCount(SpanTextAnalyzer.Rule, expected);
+        if (expected == 0)
+        {
+            await test.RunAsync();
+            return;
+        }
+
+        await test
+            .Fix(SpanTextAnalyzer.Rule).OnEach()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
@@ -91,17 +115,41 @@ public sealed class SpanClassificationTests
         var folder = NuGetTestPaths.GetNetstandardReferenceDirectory("2.0");
         var memory = Path.Combine(packages, "system.memory/4.5.5/lib/netstandard2.0/System.Memory.dll");
         Assert.True(File.Exists(memory), memory);
-        var document = SpanTestFixture.Document("class C { int A(string text) => text.Trim().Length; bool B(string text) => text.Trim() == \"a\"; int D(string text) => text.TrimStart().Length; int E(string text) => text.TrimEnd().Length; }");
-        var references = Directory.GetFiles(folder, "*.dll").Concat(new[] { memory }).Select(path => MetadataReference.CreateFromFile(path));
-        document = document.Project.WithMetadataReferences(references).GetDocument(document.Id)!;
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Equal(2, (await SpanTestFixture.Diagnostics(document)).Length);
-        var model = (await document.GetSemanticModelAsync())!;
-        foreach (var invocation in (await document.GetSyntaxRootAsync())!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
-                     .Where(node => node.Expression.ToString().EndsWith("TrimStart") || node.Expression.ToString().EndsWith("TrimEnd")))
-            Assert.Single(((Microsoft.CodeAnalysis.Operations.IInvocationOperation)model.GetOperation(invocation)!).TargetMethod.Parameters);
-        while (!(await SpanTestFixture.Diagnostics(document)).IsEmpty) document = await SpanTestFixture.Fix(document);
-        Assert.Empty(await SpanTestFixture.Diagnostics(document));
+        var project = NetstandardProject(Directory.GetFiles(folder, "*.dll").Append(memory));
+        var trimLength = TestSpan.Create("text.Trim()");
+        var trimEquals = TestSpan.Create("text.Trim()");
+        var source = $$"""
+            class C
+            {
+                int A(string text) => {{trimLength}}.Length;
+                bool B(string text) => {{trimEquals}} == "a";
+                int D(string text) => text.TrimStart().Length;
+                int E(string text) => text.TrimEnd().Length;
+            }
+            """;
+
+        var test = Fixes.Spans()
+            .InProject(project)
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trimLength)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trimEquals);
+
+        var original = await test.RunAsync();
+        var model = (await original.Document.GetSemanticModelAsync())!;
+        var root = (await original.Document.GetSyntaxRootAsync())!;
+        foreach (var invocation in root.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Where(node => node.Expression.ToString().EndsWith("TrimStart") || node.Expression.ToString().EndsWith("TrimEnd")))
+        {
+            Assert.Single(((IInvocationOperation)model.GetOperation(invocation)!).TargetMethod.Parameters);
+        }
+
+        await test
+            .Fix(SpanTextAnalyzer.Rule).On(trimLength, trimEquals)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -110,11 +158,49 @@ public sealed class SpanClassificationTests
     [InlineData(LanguageVersion.CSharp12)]
     public async Task LanguageOptionsDoNotMoveSpansIntoAsyncOrIteratorState(LanguageVersion language)
     {
-        var document = SpanTestFixture.Document("#nullable disable\nclass C { static async System.Threading.Tasks.Task<int> F(string text) { await System.Threading.Tasks.Task.Yield(); return text.Trim().Length; } static System.Collections.Generic.IEnumerable<int> G(string text) { yield return text.Trim().Length; } }", language: language);
-        if (language < LanguageVersion.CSharp8) document = document.WithText(Microsoft.CodeAnalysis.Text.SourceText.From((await document.GetTextAsync()).ToString().Replace("#nullable disable\n", "")))
-            .Project.WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable)).Documents.Single();
-        Assert.Equal(2, (await SpanTestFixture.Diagnostics(document)).Length);
-        while (!(await SpanTestFixture.Diagnostics(document)).IsEmpty) document = await SpanTestFixture.Fix(document);
-        Assert.Empty(await SpanTestFixture.Diagnostics(document, all: true));
+        var project = Projects.CSharp12.WithLanguageVersion(language);
+        var prefix = "#nullable disable\n";
+        if (language < LanguageVersion.CSharp8)
+        {
+            project = project.WithNullable(NullableContextOptions.Disable);
+            prefix = "";
+        }
+
+        var asyncTrim = TestSpan.Create("text.Trim()");
+        var iteratorTrim = TestSpan.Create("text.Trim()");
+        var source = $$"""
+            {{prefix}}class C
+            {
+                static async System.Threading.Tasks.Task<int> F(string text)
+                {
+                    await System.Threading.Tasks.Task.Yield();
+                    return {{asyncTrim}}.Length;
+                }
+
+                static System.Collections.Generic.IEnumerable<int> G(string text)
+                {
+                    yield return {{iteratorTrim}}.Length;
+                }
+            }
+            """;
+
+        await Fixes.Spans()
+            .InProject(project)
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfSpans())
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, asyncTrim)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, iteratorTrim)
+            .Fix(SpanTextAnalyzer.Rule).On(asyncTrim, iteratorTrim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+    }
+
+    private static RoslynTestProject NetstandardProject(IEnumerable<string> paths)
+    {
+        return RoslynTestProject
+            .Referencing([.. paths.Select(path => MetadataReference.CreateFromFile(path))])
+            .WithLanguageVersion(LanguageVersion.CSharp12)
+            .WithNullable(NullableContextOptions.Enable);
     }
 }

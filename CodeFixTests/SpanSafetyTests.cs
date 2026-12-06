@@ -1,15 +1,11 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -32,10 +28,13 @@ public sealed class SpanSafetyTests
     [InlineData("bool F(string text) { try { return false; } catch(System.Exception e) when(e.Message.Trim() == \"a\") { return true; } }")]
     public async Task EligibleHostInsertsNoncapturingHelperAndSavedSourceCompiles(string member)
     {
-        var document = SpanTestFixture.Document("class C { " + member + " }");
-        Assert.Single(await SpanTestFixture.Diagnostics(document));
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed));
+        await Fixes.Spans()
+            .WithSource("class C { " + member + " }")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule)
+            .Fix(SpanTextAnalyzer.Rule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -48,44 +47,85 @@ public sealed class SpanSafetyTests
     [InlineData("static bool Observe(bool value, [System.Runtime.CompilerServices.CallerArgumentExpression(\"value\")] string expression = \"\") => value; bool F(string text) => Observe(text.Trim() == \"a\");")]
     public async Task ObserverOrOlderPolicyConflictOmitsOnlyThatRoot(string member)
     {
-        var document = SpanTestFixture.Document("class C { " + member + " int Safe(string text) => text.Trim().Length; }");
-        var diagnostics = await SpanTestFixture.Diagnostics(document);
+        var safe = TestSpan.Create("text.Trim()");
+        var source = "class C { " + member + $" int Safe(string text) => {safe}.Length; }}";
+
         // Later CallerLineNumber calls can also observe a preceding safe member.
-        Assert.Single(diagnostics);
-        Assert.Contains("Safe", (await document.GetSyntaxRootAsync())!.FindNode(diagnostics[0].Location.SourceSpan).Ancestors().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().First().Identifier.ValueText);
-        if (!member.Contains("string?")) await SpanTestFixture.Fix(document, diagnostics[0]);
-        else Assert.Single(await SpanTestFixture.Actions(document, diagnostics[0]));
+        var test = Fixes.Spans()
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, safe)
+            .ExpectFixes(SpanTextAnalyzer.Rule, safe, SpanTextCodeFixProvider.Key);
+
+        if (member.Contains("string?"))
+        {
+            await test.RunAsync();
+            return;
+        }
+
+        await test
+            .Fix(SpanTextAnalyzer.Rule).On(safe)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task AllOlderUnrelatedRootsSurviveAndGeneratedHelperAddsNone()
     {
-        var document = SpanTestFixture.Document("""
-            class C {
+        var other = TestSpan.Create("(1 + x * 2, 1)");
+        var decision = TestSpan.Create("text.Length == 1 ? text : null");
+        var inspect = TestSpan.Create("text.Trim()");
+        var source = $$"""
+            class C
+            {
                 static int Use(int x, int y) => x;
-                static int Other(int x) => Use(1 + x * 2, 1);
+                static int Other(int x) => Use{{other}};
                 static bool Conditions(string first, string second) => first.Length == 0 && second.Length == 0;
-                static string? Decision(string text) { if(text == "") return null; return text.Length == 1 ? text : null; }
-                static int Inspect(string text) => text.Trim().Length;
+                static string? Decision(string text) { if (text == "") return null; return {{decision}}; }
+                static int Inspect(string text) => {{inspect}}.Length;
             }
-            """);
-        var before = (await SpanTestFixture.Diagnostics(document, all: true)).Where(item => item.Id != "CR0700").Select(Key).OrderBy(item => item).ToArray();
-        Assert.NotEmpty(before);
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Equal(before, (await SpanTestFixture.Diagnostics(changed, all: true)).Select(Key).OrderBy(item => item).ToArray());
+            """;
+
+        await Fixes.Spans()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfSpans())
+            .WithSource(source)
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, other)
+            .ExpectDiagnostic(ExplicitReturnDecisionAnalyzer.Rule, decision)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, inspect)
+            .Fix(SpanTextAnalyzer.Rule).On(inspect)
+            .ExpectCompiles()
+            .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, other)
+            .ExpectDiagnostic(ExplicitReturnDecisionAnalyzer.Rule, decision)
+            .RunAsync();
     }
 
     [Fact]
     public async Task TriviaFreshNamesVisibleDiscardAndExplicitCallerConstantsAreRetained()
     {
-        var document = SpanTestFixture.Document("class C { static void Observe([System.Runtime.CompilerServices.CallerLineNumber] int line = 0) {} int F() { int _ = 4; int InspectTextLength = _; string sourceText = \"x\";\n// before\nvar result = \" a \".Trim().Length; // after\nObserve(line: 42); return result + InspectTextLength + sourceText.Length; } }", "root=true\n[*.cs]\nindent_style=space\nindent_size=2\nend_of_line=lf\n");
-        var changed = await SpanTestFixture.Fix(document);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("InspectTextLength2", text);
-        Assert.Contains("sourceText2", text);
-        Assert.Contains("// before", text); Assert.Contains("// after", text);
-        Assert.Contains("Observe(line: 42)", text); Assert.DoesNotContain("_ = source", text);
-        Assert.DoesNotContain("\r\n", text);
+        var trim = TestSpan.Create("\" a \".Trim()");
+        var source = $$"""
+            class C { static void Observe([System.Runtime.CompilerServices.CallerLineNumber] int line = 0) {} int F() { int _ = 4; int InspectTextLength = _; string sourceText = "x";
+            // before
+            var result = {{trim}}.Length; // after
+            Observe(line: 42); return result + InspectTextLength + sourceText.Length; } }
+            """;
+
+        var outcome = await Fixes.Spans()
+            .WithEditorConfig("root=true\n[*.cs]\nindent_style=space\nindent_size=2\nend_of_line=lf\n")
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("InspectTextLength2", outcome.Text);
+        Assert.Contains("sourceText2", outcome.Text);
+        Assert.Contains("// before", outcome.Text);
+        Assert.Contains("// after", outcome.Text);
+        Assert.Contains("Observe(line: 42)", outcome.Text);
+        Assert.DoesNotContain("_ = source", outcome.Text);
+        Assert.DoesNotContain("\r\n", outcome.Text);
     }
 
     [Theory]
@@ -93,39 +133,80 @@ public sealed class SpanSafetyTests
     [InlineData("[System.Diagnostics.CodeAnalysis.SuppressMessage(\"Readability\", \"CR0700\", Justification=\"Fixture\")] int Suppressed(string text) => text.Trim().Length;\n")]
     public async Task OrdinaryScopedSuppressionsDoNotDisableNeighbors(string suppressed)
     {
-        var document = SpanTestFixture.Document("class C {\n" + suppressed + "int Active(string text) => text.Trim().Length; }");
-        Assert.Single(await SpanTestFixture.Diagnostics(document));
+        var active = TestSpan.Create("text.Trim()");
+
+        await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
+            .WithSource("class C {\n" + suppressed + $"int Active(string text) => {active}.Length; }}")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, active)
+            .RunAsync();
     }
 
     [Fact]
     public async Task SeverityAndGeneratedCodeUseNormalAnalyzerDriverConfiguration()
     {
-        Assert.Empty(await SpanTestFixture.Diagnostics(SpanTestFixture.Document("class C { int F(string text) => text.Trim().Length; }", "root=true\n[*.cs]\ndotnet_diagnostic.CR0700.severity=none\n")));
-        Assert.Empty(await SpanTestFixture.Diagnostics(SpanTestFixture.Document("// <auto-generated/>\nclass C { int F(string text) => text.Trim().Length; }")));
-        var information = await SpanTestFixture.Diagnostics(SpanTestFixture.Document("class C { int F(string text) => text.Trim().Length; }", "root=true\n[*.cs]\ndotnet_diagnostic.CR0700.severity=suggestion\n"));
-        Assert.Equal(DiagnosticSeverity.Info, Assert.Single(information).Severity);
+        await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
+            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0700.severity = none\n")
+            .WithSource("class C { int F(string text) => text.Trim().Length; }")
+            .RunAsync();
+
+        await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
+            .WithSource("// <auto-generated/>\nclass C { int F(string text) => text.Trim().Length; }")
+            .RunAsync();
+
+        var trim = TestSpan.Create("text.Trim()");
+        await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
+            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0700.severity = suggestion\n")
+            .WithSource($"class C {{ int F(string text) => {trim}.Length; }}")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim, DiagnosticSeverity.Info)
+            .RunAsync();
     }
 
     [Fact]
     public async Task CachedActionDoesNotApplyToDifferentWorkspaceSnapshot()
     {
-        var document = SpanTestFixture.Document("class C { int F(string text) => text.Trim().Length; }");
-        var diagnostic = Assert.Single(await SpanTestFixture.Diagnostics(document));
-        var action = Assert.Single(await SpanTestFixture.Actions(document, diagnostic));
+        var trim = TestSpan.Create("text.Trim()");
+        var original = await Fixes.Spans()
+            .WithSource($"class C {{ int F(string text) => {trim}.Length; }}")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .RunAsync();
+
+        var document = await OpenAsync(original.Document);
+        var action = Assert.Single(await RegisterActionsAsync(
+            document,
+            Assert.Single(original.Diagnostics)));
         var current = document.WithText(SourceText.From("class C { int F(string text) => text.Length; }"));
         Assert.True(document.Project.Solution.Workspace.TryApplyChanges(current.Project.Solution));
-        var operation = Assert.Single((await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        Assert.Equal((await current.GetTextAsync()).ToString(), (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString());
+
+        var operation = Assert.Single(
+            (await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
+        Assert.Equal(
+            (await current.GetTextAsync()).ToString(),
+            (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString());
     }
 
     [Fact]
     public async Task ConcurrentCancellationDoesNotPoisonLaterCompilationAnalysis()
     {
-        var document = SpanTestFixture.Document("class C { int F(string text) => text.Trim().Length; }");
-        var compilation = (await document.Project.GetCompilationAsync())!;
-        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new SpanTextAnalyzer())).GetAnalyzerDiagnosticsAsync(cancellation.Token));
-        var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => SpanTestFixture.Diagnostics(document)));
+        var trim = TestSpan.Create("text.Trim()");
+        var original = await Fixes.Spans()
+            .WithSource($"class C {{ int F(string text) => {trim}.Length; }}")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .RunAsync();
+
+        var compilation = (await original.Document.Project.GetCompilationAsync())!;
+        var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(new SpanTextAnalyzer());
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => compilation
+                .WithAnalyzers(analyzers, original.Document.Project.AnalyzerOptions)
+                .GetAnalyzerDiagnosticsAsync(cancellation.Token));
+
+        var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(
+            _ => compilation
+                .WithAnalyzers(analyzers, original.Document.Project.AnalyzerOptions)
+                .GetAnalyzerDiagnosticsAsync()));
         Assert.All(runs, diagnostics => Assert.Single(diagnostics));
     }
 
@@ -135,79 +216,154 @@ public sealed class SpanSafetyTests
     [InlineData(FixAllScope.Solution)]
     public async Task FixAllReplansSavedNestedAndMultipleDocumentsAndIsIdempotent(FixAllScope scope)
     {
-        const string source = "partial class C { int A(string text) { int Local(string value) => value.Trim().Length; return text.Trim().Length + Local(text); } bool B(string text) => text.Trim() == \"a\"; }";
-        var document = SpanTestFixture.Document(source);
-        var second = document.Project.AddDocument("Second.cs", "partial class C { int Other(string text) => text.TrimEnd().Length; }", filePath: "/Second.cs");
-        var projectId = ProjectId.CreateNewId(); var documentId = DocumentId.CreateNewId(projectId);
-        var solution = second.Project.Solution.AddProject(projectId, "Other", "Other", LanguageNames.CSharp)
-            .WithProjectMetadataReferences(projectId, document.Project.MetadataReferences).WithProjectParseOptions(projectId, document.Project.ParseOptions!)
-            .WithProjectCompilationOptions(projectId, document.Project.CompilationOptions!).AddDocument(documentId, "Other.cs", SourceText.From(source.Replace("class C", "class D")), filePath: "/Other.cs");
-        document = solution.GetDocument(document.Id)!;
-        var provider = new SpanTextCodeFixProvider();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var context = new FixAllContext(document, provider, scope, SpanTextCodeFixProvider.Key, provider.FixableDiagnosticIds, new Diagnostics(), timeout.Token);
-        var action = await provider.GetFixAllProvider().GetFixAsync(context);
-        var operation = Assert.Single((await action!.GetOperationsAsync(timeout.Token)).OfType<ApplyChangesOperation>());
-        foreach (var changed in operation.ChangedSolution.Projects.SelectMany(project => project.Documents))
+        var main = new SpanGroup("C");
+        var secondTrim = TestSpan.Create("text.TrimEnd()");
+        var secondSource = $"partial class C {{ int Other(string text) => {secondTrim}.Length; }}";
+        var other = new SpanGroup("D");
+        TestSpan[] remaining = scope switch
         {
-            var included = scope == FixAllScope.Solution || changed.Project.Id == document.Project.Id && (scope != FixAllScope.Document || changed.Id == document.Id);
-            if (!included) { Assert.Equal((await solution.GetDocument(changed.Id)!.GetTextAsync()).ToString(), (await changed.GetTextAsync()).ToString()); continue; }
-            await StatementOperationTestFixture.Compiles(changed);
-            var tree = await changed.GetSyntaxTreeAsync();
-            Assert.DoesNotContain(await SpanTestFixture.Diagnostics(changed), item => item.Location.SourceTree == tree);
-            var again = new FixAllContext(changed, provider, FixAllScope.Document, SpanTextCodeFixProvider.Key, provider.FixableDiagnosticIds, new Diagnostics(), timeout.Token);
-            var repeated = await provider.GetFixAllProvider().GetFixAsync(again);
-            var repeat = Assert.Single((await repeated!.GetOperationsAsync(timeout.Token)).OfType<ApplyChangesOperation>());
-            Assert.Equal((await changed.GetTextAsync()).ToString(), (await repeat.ChangedSolution.GetDocument(changed.Id)!.GetTextAsync()).ToString());
-        }
-    }
+            FixAllScope.Document => [secondTrim, .. other.Spans],
+            FixAllScope.Project => [.. other.Spans],
+            _ => [],
+        };
 
-    private static string Key(Diagnostic item) => item.Id + ":" + item.GetMessage() + ":" + item.Location.SourceTree!.GetText().ToString(item.Location.SourceSpan);
+        var fixedAll = Fixes.Spans()
+            .WithSource(main.Source)
+            .WithAdditionalSource("Second.cs", secondSource)
+            .WithAdditionalProject("Other.cs", other.Source)
+            .Fix(SpanTextAnalyzer.Rule, SpanTextCodeFixProvider.Key).OnAll(scope)
+            .ExpectCompiles();
+
+        fixedAll = remaining.Length == 0
+            ? fixedAll.ExpectNoDiagnostics()
+            : remaining.Aggregate(fixedAll, (chain, span) => chain.ExpectDiagnostic(SpanTextAnalyzer.Rule, span));
+
+        await fixedAll.RunAsync();
+    }
 
     [Fact]
     public async Task InitializerFixAllReservesFreshMembersAcrossPartialsAndKeepsImportedCalls()
     {
-        var document = SpanTestFixture.Document("using static Utility; public partial class C { static int P = \" a \".Trim().Length; public static string Run() => InspectTextLength(\" z \").ToString(); }");
-        var other = document.Project.AddDocument("Other.cs", "public static class Utility { public static int InspectTextLength(string text) => 7; } public partial class C { static int Q = \" b \".Trim().Length; }", filePath: "/Other.cs");
-        document = other.Project.GetDocument(document.Id)!;
-        Assert.Equal("7", await StatementOperationTestFixture.Run(document));
-        var provider = new SpanTextCodeFixProvider();
-        var context = new FixAllContext(document, provider, FixAllScope.Project, SpanTextCodeFixProvider.Key, provider.FixableDiagnosticIds, new Diagnostics(), CancellationToken.None);
-        var action = await provider.GetFixAllProvider().GetFixAsync(context);
-        var operation = Assert.Single((await action!.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        var changed = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-        var second = changed.Project.GetDocument(other.Id)!;
-        Assert.Contains("InspectTextLength2", (await changed.GetTextAsync()).ToString());
-        Assert.Contains("InspectTextLength3", (await second.GetTextAsync()).ToString());
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed));
-        Assert.Equal("7", await StatementOperationTestFixture.Run(changed));
-        var again = new FixAllContext(changed, provider, FixAllScope.Project, SpanTextCodeFixProvider.Key, provider.FixableDiagnosticIds, new Diagnostics(), CancellationToken.None);
-        var repeated = await provider.GetFixAllProvider().GetFixAsync(again);
-        var repeat = Assert.Single((await repeated!.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        foreach (var saved in changed.Project.Documents)
-            Assert.Equal((await saved.GetTextAsync()).ToString(), (await repeat.ChangedSolution.GetDocument(saved.Id)!.GetTextAsync()).ToString());
+        var first = TestSpan.Create("\" a \".Trim()");
+        var second = TestSpan.Create("\" b \".Trim()");
+        var mainSource = $$"""
+            using static Utility;
+            public partial class C
+            {
+                static int P = {{first}}.Length;
+                public static string Run() => InspectTextLength(" z ").ToString();
+            }
+            """;
+        var otherSource = $$"""
+            public static class Utility
+            {
+                public static int InspectTextLength(string text) => 7;
+            }
+            public partial class C
+            {
+                static int Q = {{second}}.Length;
+            }
+            """;
+
+        var outcome = await Fixes.Spans()
+            .WithSource(mainSource)
+            .WithAdditionalSource("Other.cs", otherSource)
+            .ExpectOutput("7")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, first)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, second)
+            .Fix(SpanTextAnalyzer.Rule, SpanTextCodeFixProvider.Key).OnAll(FixAllScope.Project)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Contains("InspectTextLength2", outcome.Text);
+        Assert.Contains("InspectTextLength3", await outcome.GetTextAsync("Other.cs"));
     }
 
     [Fact]
     public async Task CachedInitializerActionReplansWhenAnotherPartialAddsNameReference()
     {
-        var document = SpanTestFixture.Document("public partial class C { static int P = \" a \".Trim().Length; }");
-        var other = document.Project.AddDocument("Other.cs", "public partial class C { public static string Run() => \"7\"; }", filePath: "/Other.cs");
-        document = other.Project.GetDocument(document.Id)!;
-        var action = Assert.Single(await SpanTestFixture.Actions(document, Assert.Single(await SpanTestFixture.Diagnostics(document))));
-        var current = other.WithText(SourceText.From("using static Utility; public static class Utility { public static int InspectTextLength(string text) => 7; } public partial class C { public static string Run() => InspectTextLength(\" z \").ToString(); }"));
+        var trim = TestSpan.Create("\" a \".Trim()");
+        var original = await Fixes.Spans()
+            .WithSource($"public partial class C {{ static int P = {trim}.Length; }}")
+            .WithAdditionalSource("Other.cs", "public partial class C { public static string Run() => \"7\"; }")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .RunAsync();
+
+        var document = await OpenAsync(original.Document);
+        var action = Assert.Single(await RegisterActionsAsync(
+            document,
+            Assert.Single(original.Diagnostics)));
+        var other = document.Project.Documents.Single(item => item.Id != document.Id);
+        const string otherSource = "using static Utility; public static class Utility { public static int InspectTextLength(string text) => 7; } public partial class C { public static string Run() => InspectTextLength(\" z \").ToString(); }";
+        var current = other.WithText(SourceText.From(otherSource));
         Assert.True(document.Project.Solution.Workspace.TryApplyChanges(current.Project.Solution));
-        var operation = Assert.Single((await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        var changed = await StatementOperationTestFixture.Reparse(operation.ChangedSolution.GetDocument(document.Id)!);
-        Assert.Contains("InspectTextLength2", (await changed.GetTextAsync()).ToString());
-        Assert.Equal("7", await StatementOperationTestFixture.Run(changed));
+
+        var operation = Assert.Single(
+            (await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
+        var changed = (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString();
+        Assert.Contains("InspectTextLength2", changed);
+        await Fixes.Spans()
+            .WithSource(changed)
+            .WithAdditionalSource("Other.cs", otherSource)
+            .ExpectOutput("7")
+            .RunAsync();
     }
-    private sealed class Diagnostics : FixAllContext.DiagnosticProvider
+
+    /// <summary>Copies the document's project into a workspace that accepts changes.</summary>
+    private static async Task<Document> OpenAsync(Document document)
     {
-        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken token)
-        { var tree = await document.GetSyntaxTreeAsync(token); return (await SpanTestFixture.Diagnostics(document)).Where(item => item.Location.SourceTree == tree); }
-        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken token) => Task.FromResult(Enumerable.Empty<Diagnostic>());
-        public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken token)
-        { var result = new List<Diagnostic>(); foreach (var document in project.Documents) result.AddRange(await GetDocumentDiagnosticsAsync(document, token)); return result; }
+        var workspace = new AdhocWorkspace();
+        var project = workspace.AddProject(ProjectInfo.Create(
+            document.Project.Id,
+            VersionStamp.Default,
+            document.Project.Name,
+            document.Project.AssemblyName,
+            LanguageNames.CSharp,
+            compilationOptions: document.Project.CompilationOptions,
+            parseOptions: document.Project.ParseOptions,
+            metadataReferences: document.Project.MetadataReferences));
+        foreach (var source in document.Project.Documents)
+        {
+            workspace.AddDocument(project.Id, source.Name, await source.GetTextAsync());
+        }
+
+        return workspace.CurrentSolution.Projects.Single().Documents.Single(source => source.Name == document.Name);
+    }
+
+    private static async Task<List<CodeAction>> RegisterActionsAsync(Document document, Diagnostic diagnostic)
+    {
+        var actions = new List<CodeAction>();
+        await new SpanTextCodeFixProvider().RegisterCodeFixesAsync(
+            new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), CancellationToken.None));
+        return actions;
+    }
+
+    private sealed class SpanGroup
+    {
+        private readonly TestSpan localTrim = TestSpan.Create("value.Trim()");
+        private readonly TestSpan eqTrim = TestSpan.Create("text.Trim()");
+
+        public SpanGroup(string typeName)
+        {
+            Source = $$"""
+                partial class {{typeName}}
+                {
+                    int A(string text)
+                    {
+                        int Local(string value) => {{localTrim}}.Length;
+                        return text.Trim().Length + Local(text);
+                    }
+
+                    bool B(string text) => {{eqTrim}} == "a";
+                }
+                """;
+            Spans = [localTrim, eqTrim];
+        }
+
+        public string Source { get; }
+
+        public TestSpan[] Spans { get; }
     }
 }

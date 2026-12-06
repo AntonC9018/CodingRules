@@ -1,8 +1,6 @@
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -11,7 +9,8 @@ public sealed class SpanRegressionTests
 {
     public static IEnumerable<object[]> LongConditionHosts()
     {
-        string[] hosts = {
+        string[] hosts =
+        [
             "static bool F() { if (EXPR) return true; return false; }",
             "static bool F() { var result = EXPR; return result; }",
             "static bool F() { return EXPR; }",
@@ -29,24 +28,36 @@ public sealed class SpanRegressionTests
             "static bool F(int value) { switch (value) { case 0 when EXPR: return true; default: return false; } }",
             "static bool field = EXPR;",
             "static bool Property { get; } = EXPR;",
-        };
+        ];
+
         foreach (var host in hosts)
+        {
             foreach (var inspection in new[] { "text.Trim() == \"x\"", "text.Trim().Length > 0" })
-                yield return new object[] { host.Replace("EXPR", inspection + " && a && b") };
+            {
+                yield return [host.Replace("EXPR", inspection + " && a && b")];
+            }
+        }
     }
 
     [Theory]
     [MemberData(nameof(LongConditionHosts))]
     public async Task LongConditionWhoseRemovedTrimExposesNewOlderReasonOmitsOnlyItsRoot(string host)
     {
-        var document = SpanTestFixture.Document("class C { static string text = \" x \"; static bool a = true, b = true; "
-            + host + " static int Safe(string value) => value.Trim().Length; }");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic = Assert.Single(await SpanTestFixture.Diagnostics(document));
-        Assert.Contains("value.Trim()", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
-        Assert.Contains(await SpanTestFixture.Diagnostics(document, all: true), item => item.Id == "CR0203");
-        var changed = await SpanTestFixture.Fix(document, diagnostic);
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed));
+        var safe = TestSpan.Create("value.Trim()");
+        var source = ("class C { static string text = \" x \"; static bool a = true, b = true; "
+            + host
+            + " static int Safe(string value) => value.Trim().Length; }").Mark(safe);
+
+        await Fixes.Spans()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfSpans())
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, safe)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule)
+            .Fix(SpanTextAnalyzer.Rule).On(safe)
+            .ExpectCompiles()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule)
+            .RunAsync();
     }
 
     [Theory]
@@ -57,12 +68,28 @@ public sealed class SpanRegressionTests
     [InlineData("text.Trim() == \"x\" && other.Trim() == \"y\" && a")]
     public async Task ConditionsWithNoNewOlderReasonKeepTheirAction(string condition)
     {
-        var document = SpanTestFixture.Document("class C { static bool F(string text, string other, bool a, bool b) => " + condition + "; }");
-        var diagnostics = await SpanTestFixture.Diagnostics(document);
-        Assert.NotEmpty(diagnostics);
-        var changed = await SpanTestFixture.Fix(document, diagnostics[0]);
-        var before = (await SpanTestFixture.Diagnostics(document, all: true)).Where(item => item.Id != "CR0700").Select(item => item.Id).ToArray();
-        Assert.All((await SpanTestFixture.Diagnostics(changed, all: true)).Where(item => item.Id != "CR0700"), item => Assert.Contains(item.Id, before));
+        var first = TestSpan.Create("text.Trim()");
+        var source = ("class C { static bool F(string text, string other, bool a, bool b) => " + condition + "; }")
+            .Mark(first);
+        var test = Fixes.Spans()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfSpans())
+            .WithSource(source)
+            .ExpectCompiles();
+
+        var original = await test.RunAsync();
+        Assert.NotEmpty(original.Diagnostics.Where(item => item.Id == SpanTextAnalyzer.Rule.Id));
+        var before = original.Diagnostics
+            .Where(item => item.Id != SpanTextAnalyzer.Rule.Id)
+            .Select(item => item.Id)
+            .ToArray();
+
+        var outcome = await test
+            .Fix(SpanTextAnalyzer.Rule).On(first)
+            .ExpectCompiles()
+            .RunAsync();
+        Assert.All(
+            outcome.Diagnostics.Where(item => item.Id != SpanTextAnalyzer.Rule.Id),
+            item => Assert.Contains(item.Id, before));
     }
 
     [Theory]
@@ -70,18 +97,25 @@ public sealed class SpanRegressionTests
     [InlineData("CR0203")]
     public async Task DisabledConditionReasonUsesActualDriverPrecedence(string disabled)
     {
-        var document = SpanTestFixture.Document("class C { bool F(string text, bool a, bool b) => text.Trim() == \"x\" && a && b; }",
-            "root=true\n[*.cs]\ndotnet_diagnostic." + disabled + ".severity=none\n");
-        Assert.Single(await SpanTestFixture.Diagnostics(document));
-        await SpanTestFixture.Fix(document);
+        var trim = TestSpan.Create("text.Trim()");
+
+        await Fixes.Spans()
+            .WithEditorConfig($"root = true\n[*.cs]\ndotnet_diagnostic.{disabled}.severity = none\n")
+            .WithSource($"class C {{ bool F(string text, bool a, bool b) => {trim} == \"x\" && a && b; }}")
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task DisabledMixedReasonDoesNotHideExposedLongConditionConflict()
     {
-        var document = SpanTestFixture.Document("class C { bool F(string text, bool a, bool b) => text.Trim() == \"x\" && a || b; }",
-            "root=true\n[*.cs]\ndotnet_diagnostic.CR0200.severity=none\n");
-        Assert.Empty(await SpanTestFixture.Diagnostics(document));
+        await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
+            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0200.severity = none\n")
+            .WithSource("class C { bool F(string text, bool a, bool b) => text.Trim() == \"x\" && a || b; }")
+            .RunAsync();
     }
 
     [Theory]
@@ -89,9 +123,7 @@ public sealed class SpanRegressionTests
     [InlineData(LanguageVersion.CSharp12)]
     public async Task MemberHelperPreservesOtherPartialStaticImportCallNameofAndCallerDefaults(LanguageVersion language)
     {
-        var document = SpanTestFixture.Document("public partial class C { static int P = \" a \".Trim().Length; }", language: language);
-        document = document.Project.WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).GetDocument(document.Id)!;
-        var other = document.Project.AddDocument("Other.cs", """
+        const string otherSource = """
             using static Utility;
             public static class Utility {
                 public static int InspectTextLength(string text) => 7;
@@ -102,15 +134,29 @@ public sealed class SpanRegressionTests
                 public static string Run() => InspectTextLength(" z ") + ":" + nameof(InspectTextLength) + ":" + Observe();
             }
             public class Derived : C { public static int Other() => InspectTextLength(" z "); }
-            """, filePath: "/Other.cs");
-        document = other.Project.GetDocument(document.Id)!;
-        var expected = await StatementOperationTestFixture.Run(document);
-        Assert.StartsWith("7:InspectTextLength::Run:", expected);
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Contains("InspectTextLength2", (await changed.GetTextAsync()).ToString());
-        Assert.Equal((await other.GetTextAsync()).ToString(), (await changed.Project.GetDocument(other.Id)!.GetTextAsync()).ToString());
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-        Assert.Empty((await changed.Project.GetCompilationAsync())!.GetDiagnostics().Where(item => item.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning));
+            """;
+        var project = Projects.CSharp12
+            .WithLanguageVersion(language)
+            .WithNullable(NullableContextOptions.Disable);
+        var trim = TestSpan.Create("\" a \".Trim()");
+
+        var outcome = await Fixes.Spans()
+            .InProject(project)
+            .WithSource($"public partial class C {{ static int P = {trim}.Length; }}")
+            .WithAdditionalSource("Other.cs", otherSource)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.StartsWith("7:InspectTextLength::Run:", outcome.OriginalOutput);
+        Assert.Contains("InspectTextLength2", outcome.Text);
+        Assert.Equal(otherSource, await outcome.GetTextAsync("Other.cs"));
+        var compilation = (await outcome.Document.Project.GetCompilationAsync())!;
+        Assert.Empty(compilation.GetDiagnostics().Where(
+            item => item.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning));
     }
 
     [Theory]
@@ -119,11 +165,20 @@ public sealed class SpanRegressionTests
     [InlineData("class Base { protected static bool InspectTextEquals(string text) => false; }", "Base", "static bool P = \" a \".Trim() == \"a\";", "InspectTextEquals2")]
     public async Task InheritedNamesDoNotLeaveInitializerWarningWithoutAction(string prefix, string baseType, string member, string name)
     {
-        var document = SpanTestFixture.Document(prefix + " class C : " + baseType + " { " + member + " }");
-        Assert.Single(await SpanTestFixture.Diagnostics(document));
-        var changed = await SpanTestFixture.Fix(document);
-        Assert.Contains(name, (await changed.GetTextAsync()).ToString());
-        Assert.Empty(await SpanTestFixture.Diagnostics(changed));
-        Assert.Empty((await changed.Project.GetCompilationAsync())!.GetDiagnostics().Where(item => item.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning));
+        var trim = TestSpan.Create("\" a \".Trim()");
+        var source = (prefix + " class C : " + baseType + " { " + member + " }").Mark(trim);
+
+        var outcome = await Fixes.Spans()
+            .WithSource(source)
+            .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
+            .Fix(SpanTextAnalyzer.Rule).On(trim)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains(name, outcome.Text);
+        var compilation = (await outcome.Document.Project.GetCompilationAsync())!;
+        Assert.Empty(compilation.GetDiagnostics().Where(
+            item => item.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning));
     }
 }

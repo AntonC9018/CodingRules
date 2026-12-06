@@ -1,7 +1,6 @@
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -13,7 +12,8 @@ public sealed class StatementOperationConstantTests
     [InlineData(StatementOperationCodeFixProvider.ExtractKey)]
     public async Task IdentityConvertedConstantsStayInline(string key)
     {
-        const string source = """
+        var nested = TestSpan.Create("""Twice(Read("3"))""");
+        var source = $$"""
             public class C
             {
                 enum Mode { Create }
@@ -28,19 +28,24 @@ public sealed class StatementOperationConstantTests
                 }
                 public static string Run()
                 {
-                    return Report("kind", Twice(Read("3")), "detail", Mode.Create, Limit, nameof(C));
+                    return Report("kind", {{nested}}, "detail", Mode.Create, Limit, nameof(C));
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal("6", await StatementOperationTestFixture.Run(document));
-        Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var changed = await StatementOperationTestFixture.Reparse(
-            await StatementOperationTestFixture.Fix(document, key));
-        Assert.Equal("6", await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        var model = (await changed.GetSemanticModelAsync())!;
-        var root = (await changed.GetSyntaxRootAsync())!;
+
+        var outcome = await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .ExpectOutput("6")
+            .Fix(StatementOperationAnalyzer.NestedRule, key).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        var model = (await outcome.Document.GetSemanticModelAsync())!;
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
         var initializers = root.DescendantNodes().OfType<LocalDeclarationStatementSyntax>()
             .Where(statement => statement.Modifiers.All(token => token.RawKind != (int)SyntaxKind.ConstKeyword))
             .SelectMany(statement => statement.Declaration.Variables)
@@ -53,6 +58,7 @@ public sealed class StatementOperationConstantTests
     [InlineData("Tag", "convert,produce,produce,use")]
     public async Task BoxingAndUserConversionsKeepTheirEarlierArgumentSnapshot(string parameterType, string expected)
     {
+        var nested = TestSpan.Create("Produce(Produce(2))");
         var source = $$"""
             public class C
             {
@@ -70,19 +76,24 @@ public sealed class StatementOperationConstantTests
                 public static string Run()
                 {
                     events = "";
-                    Use(1, Produce(Produce(2)));
+                    Use(1, {{nested}});
                     return events;
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var changed = await StatementOperationTestFixture.Reparse(
-            await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExpandKey));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        var declarations = (await changed.GetSyntaxRootAsync())!.DescendantNodes()
+
+        var outcome = await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .ExpectOutput(expected)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        var declarations = (await outcome.Document.GetSyntaxRootAsync())!.DescendantNodes()
             .OfType<LocalDeclarationStatementSyntax>();
         Assert.Contains(declarations, statement => statement.Declaration.Type.ToString() == parameterType
             && statement.Declaration.Variables.Any(variable => variable.Initializer?.Value.ToString() == "1"));

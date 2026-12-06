@@ -1,4 +1,4 @@
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -10,15 +10,15 @@ public sealed class IndexWriteMutationTests
     [InlineData("buffer.Values[index++] = item;", "var buffer = new Buffer { Values = values };")]
     public async Task IncrementConsumedByAnIndexWriteIsReported(string statement, string setup)
     {
+        var assignment = TestSpan.Create(statement.TrimEnd(';'));
         var source = "class Buffer { public int[] Values = new int[1]; } class C { "
             + "static void Write(int[] values, int item) { int index = 0; "
-            + setup + statement + " } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
+            + setup + statement.Mark(assignment) + " } }";
 
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-
-        Assert.Equal("CR0302", diagnostic.Id);
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectDiagnostic(StatementOperationAnalyzer.CombinedRule, assignment)
+            .RunAsync();
     }
 
     [Theory]
@@ -29,9 +29,9 @@ public sealed class IndexWriteMutationTests
         var source = "class Buffer { public int[] Values = new int[1]; } class C { "
             + "static void Write(int[] values, int item) { int index = 0; "
             + setup + statement + " } }";
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
 
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 }

@@ -1,5 +1,4 @@
-using System.Linq;
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -30,9 +29,10 @@ public sealed class StatementOperationSourceTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document));
+
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -40,7 +40,9 @@ public sealed class StatementOperationSourceTests
     [InlineData(StatementOperationCodeFixProvider.ExpandKey)]
     public async Task BomOffsetsKeepDistinctReadsAndLengthOrdering(string key)
     {
-        const string source = """
+        var first = TestSpan.Create("hasBom ? 3 : 0");
+        var second = TestSpan.Create("bytes.Length - (hasBom ? 3 : 0)");
+        var source = $$"""
             using System.Text;
             public class C
             {
@@ -49,19 +51,37 @@ public sealed class StatementOperationSourceTests
                     Encoding encoding = Encoding.UTF8;
                     byte[] bytes = { 239, 187, 191, 65 };
                     bool hasBom = true;
-                    var text = encoding.GetString(bytes, hasBom ? 3 : 0, bytes.Length - (hasBom ? 3 : 0));
+                    var text = encoding.GetString(bytes, {{first}}, {{second}});
                     return text;
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal(new[] { "CR0301", "CR0301" }, (await StatementOperationTestFixture.Diagnostics(document)).Select(diagnostic => diagnostic.Id));
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, key));
-        Assert.Equal("A", await StatementOperationTestFixture.Run(changed));
-        if (key == StatementOperationCodeFixProvider.ExtractKey)
-            changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(changed, key));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
-        Assert.Equal(2, (await changed.GetSyntaxRootAsync())!.DescendantTokens().Count(token => token.ValueText == "hasBom") - 1);
+
+        var test = Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule, first)
+            .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule, second);
+
+        var outcome = key == StatementOperationCodeFixProvider.ExtractKey
+            ? await test
+                .Fix(StatementOperationAnalyzer.ConditionalRule, key).On(first)
+                .ExpectCompiles()
+                .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule, second)
+                .ExpectOutput("A")
+                .Fix(StatementOperationAnalyzer.ConditionalRule, key).On(second)
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectOutput("A")
+                .RunAsync()
+            : await test
+                .Fix(StatementOperationAnalyzer.ConditionalRule, key).On(first)
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectOutput("A")
+                .RunAsync();
+
+        Assert.Equal(2, (await outcome.Document.GetSyntaxRootAsync())!.DescendantTokens().Count(token => token.ValueText == "hasBom") - 1);
     }
 
     [Theory]
@@ -69,7 +89,8 @@ public sealed class StatementOperationSourceTests
     [InlineData(StatementOperationCodeFixProvider.ExpandKey)]
     public async Task ReadonlyCsvFieldConstructionRemainsOneOccurrence(string key)
     {
-        const string source = """
+        var nested = TestSpan.Create("new CsvField(currentField.ToString(0, currentField.Length), quotedFields.Count > 0)");
+        var source = $$"""
             using System.Collections.Generic;
             using System.Text;
             public class C
@@ -80,23 +101,29 @@ public sealed class StatementOperationSourceTests
                     var current = new List<CsvField>();
                     var currentField = new StringBuilder("field");
                     var quotedFields = new List<int> { 1 };
-                    current.Add(new CsvField(currentField.ToString(0, currentField.Length), quotedFields.Count > 0));
+                    current.Add({{nested}});
                     currentField.Clear();
                     return current[0].Value;
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal("CR0300", Assert.Single(await StatementOperationTestFixture.Diagnostics(document)).Id);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, key));
-        Assert.Equal("field", await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .Fix(StatementOperationAnalyzer.NestedRule, key).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectOutput("field")
+            .RunAsync();
     }
 
     [Fact]
     public async Task ThirdCollectionElementRetainsTheOriginalPosition()
     {
-        const string source = """
+        var nested = TestSpan.Create("""Path.Combine(AppContext.BaseDirectory.Trim(), "..", "..", "..", "wwwroot")""");
+        var source = $$"""
             using System;
             using System.IO;
             using System.Collections.Generic;
@@ -108,18 +135,24 @@ public sealed class StatementOperationSourceTests
                 public static string Run()
                 {
                     events.Clear();
-                    string[] paths = [First(), Second(), Path.GetFullPath(Path.Combine(AppContext.BaseDirectory.Trim(), "..", "..", "..", "wwwroot"))];
+                    string[] paths = [First(), Second(), Path.GetFullPath({{nested}})];
                     return string.Join(",", events) + ":" + paths.Length;
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, (await StatementOperationTestFixture.Diagnostics(document))[0]);
-        Assert.Equal(StatementOperationCodeFixProvider.ExtractKey, Assert.Single(actions).EquivalenceKey);
-        var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExtractKey));
-        Assert.Equal("first,second:3", await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed));
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectCompiles()
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .ExpectFixes(
+                StatementOperationAnalyzer.NestedRule,
+                nested,
+                StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).On(nested)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectOutput("first,second:3")
+            .RunAsync();
     }
 }

@@ -1,12 +1,4 @@
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
-using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -21,21 +13,7 @@ public sealed class GeneratedStepShapeTests
     [Fact]
     public async Task ConditionExtractionIsACompactGuardClauseFunctionDefinedBeforeUse()
     {
-        const string source = """
-            public static class C
-            {
-                public static int M(bool a, bool b, bool c, bool d, int x)
-                {
-                    var y = x;
-
-                    if (a && b && c && d)
-                    {
-                        return y;
-                    }
-                    return 0;
-                }
-            }
-            """;
+        var condition = TestSpan.Create("a && b && c && d");
         const string expected = """
             public static class C
             {
@@ -71,9 +49,31 @@ public sealed class GeneratedStepShapeTests
                 }
             }
             """;
-        var document = InlineConditionTestFixture.Document(source);
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey);
-        Assert.Equal(expected, (await changed.GetTextAsync()).ToString());
+        var outcome = await Fixes.InlineConditions()
+            .WithSource($$"""
+                public static class C
+                {
+                    public static int M(bool a, bool b, bool c, bool d, int x)
+                    {
+                        var y = x;
+
+                        if ({{condition}})
+                        {
+                            return y;
+                        }
+                        return 0;
+                    }
+                }
+                """)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.ExcessRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey)
+            .Fix(InlineConditionAnalyzer.ExcessRule, InlineConditionCodeFixProvider.ExtractKey).On(condition)
+            .RunAsync();
+
+        Assert.Equal(expected, outcome.Text);
     }
 
     [Theory]
@@ -92,6 +92,7 @@ public sealed class GeneratedStepShapeTests
         """)]
     public async Task ValueExtractionStagesOnlyTheNestedWork(string key, string body)
     {
+        var operation = TestSpan.Create("Get(Get(x))");
         const string prefix = """
             public static class C
             {
@@ -102,9 +103,13 @@ public sealed class GeneratedStepShapeTests
 
             """;
         const string suffix = "\n    }\n}";
-        var document = StatementOperationTestFixture.Document(prefix + "        var y = Use(Get(Get(x)));\n        return y;" + suffix);
-        var changed = await StatementOperationTestFixture.Fix(document, key);
-        Assert.Equal(prefix + body + suffix, (await changed.GetTextAsync()).ToString());
+        var outcome = await Fixes.StatementOperations()
+            .WithSource(prefix + "        var y = Use(" + operation + ");\n        return y;" + suffix)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, operation)
+            .Fix(StatementOperationAnalyzer.NestedRule, key).On(operation)
+            .RunAsync();
+
+        Assert.Equal(prefix + body + suffix, outcome.Text);
     }
 
     [Theory]
@@ -112,6 +117,7 @@ public sealed class GeneratedStepShapeTests
     [InlineData("var n = b.Append(Get(Get(x))).Length;", "var n = b.Append(TODO_VARIABLE).Length;")]
     public async Task ExpansionKeepsTheChainWhenLaterLinksStageNoWork(string statement, string kept)
     {
+        var operation = TestSpan.Create("Get(Get(x))");
         const string prefix = """
             using System.Text;
             public static class C
@@ -122,28 +128,34 @@ public sealed class GeneratedStepShapeTests
 
             """;
         const string suffix = "\n    }\n}";
-        var document = StatementOperationTestFixture.Document(prefix + "        " + statement + suffix);
-        var changed = await StatementOperationTestFixture.Fix(document, StatementOperationCodeFixProvider.ExpandKey);
-        Assert.Equal(prefix + "        int TODO_VARIABLE = Get(Get(x));\n        " + kept + suffix,
-            (await changed.GetTextAsync()).ToString());
+        var outcome = await Fixes.StatementOperations()
+            .WithSource((prefix + "        " + statement + suffix).Mark(operation))
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, operation)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).On(operation)
+            .RunAsync();
+
+        Assert.Equal(prefix + "        int TODO_VARIABLE = Get(Get(x));\n        " + kept + suffix, outcome.Text);
     }
 
     [Fact]
     public async Task AssignmentInAConditionIsHoistedIntoItsDeclaration()
     {
-        const string source = """
+        var first = TestSpan.Create("(c = Nullable.Compare(x.Year, y.Year)) != 0");
+        var second = TestSpan.Create("(c = string.Compare(x.Name, y.Name, StringComparison.Ordinal)) != 0");
+        const string expected = """
             using System;
             public static class C
             {
                 public sealed class S { public int? Year; public int? Grade; public string? Name; }
                 public static int CompareScopes(S x, S y)
                 {
-                    int c;
-                    if ((c = Nullable.Compare(x.Year, y.Year)) != 0)
+                    int c = Nullable.Compare(x.Year, y.Year);
+                    if (c != 0)
                     {
                         return c;
                     }
-                    if ((c = string.Compare(x.Name, y.Name, StringComparison.Ordinal)) != 0)
+                    c = string.Compare(x.Name, y.Name, StringComparison.Ordinal);
+                    if (c != 0)
                     {
                         return c;
                     }
@@ -151,41 +163,42 @@ public sealed class GeneratedStepShapeTests
                 }
             }
             """;
-        var document = InlineConditionTestFixture.Document(source);
-        var diagnostics = await InlineConditionTestFixture.Diagnostics(document);
-        Assert.Equal(2, diagnostics.Length);
-        var first = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExpandKey);
-        var second = await InlineConditionTestFixture.Fix(await StatementOperationTestFixture.Reparse(first), InlineConditionCodeFixProvider.ExpandKey);
-        Assert.Equal(source
-            .Replace("int c;\n        if ((c = Nullable.Compare(x.Year, y.Year)) != 0)",
-                "int c = Nullable.Compare(x.Year, y.Year);\n        if (c != 0)")
-            .Replace("if ((c = string.Compare(x.Name, y.Name, StringComparison.Ordinal)) != 0)",
-                "c = string.Compare(x.Name, y.Name, StringComparison.Ordinal);\n        if (c != 0)"),
-            (await second.GetTextAsync()).ToString());
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(second));
+        var outcome = await Fixes.InlineConditions()
+            .WithSource($$"""
+                using System;
+                public static class C
+                {
+                    public sealed class S { public int? Year; public int? Grade; public string? Name; }
+                    public static int CompareScopes(S x, S y)
+                    {
+                        int c;
+                        if ({{first}})
+                        {
+                            return c;
+                        }
+                        if ({{second}})
+                        {
+                            return c;
+                        }
+                        return Nullable.Compare(x.Grade, y.Grade);
+                    }
+                }
+                """)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, first)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, second)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(first)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, second)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(second)
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Equal(expected, outcome.Text);
     }
 
     [Fact]
     public async Task DecisionValueExtractionLeavesNoBlankLine()
     {
-        const string source = """
-            public static class C
-            {
-                public static bool M(bool a, bool b, int c)
-                {
-                    bool found;
-                    if (a)
-                    {
-                        found = b;
-                    }
-                    else
-                    {
-                        found = c > 0;
-                    }
-                    return found;
-                }
-            }
-            """;
+        var found = TestSpan.Create("found");
         const string expected = """
             public static class C
             {
@@ -204,55 +217,77 @@ public sealed class GeneratedStepShapeTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        var compilation = await document.Project.GetCompilationAsync();
-        var diagnostic = Assert.Single(await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new DecisionValueAnalyzer()))
-            .GetAnalyzerDiagnosticsAsync());
-        var actions = new List<CodeAction>();
-        await new DecisionValueCodeFixProvider().RegisterCodeFixesAsync(
-            new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), CancellationToken.None));
-        var operation = Assert.Single((await Assert.Single(actions).GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
-        Assert.Equal(expected, (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString());
+        var outcome = await Fixes.For<DecisionValueAnalyzer, DecisionValueCodeFixProvider>(Projects.Preview)
+            .WithSource($$"""
+                public static class C
+                {
+                    public static bool M(bool a, bool b, int c)
+                    {
+                        bool {{found}};
+                        if (a)
+                        {
+                            found = b;
+                        }
+                        else
+                        {
+                            found = c > 0;
+                        }
+                        return found;
+                    }
+                }
+                """)
+            .ExpectDiagnostic(DecisionValueAnalyzer.Rule, found)
+            .Fix(DecisionValueAnalyzer.Rule).On(found)
+            .RunAsync();
+
+        Assert.Equal(expected, outcome.Text);
     }
 
     [Fact]
     public async Task LevenshteinInnerLoopKeepsIndexOffsetsInline()
     {
-        const string source = """
-            using System;
-            public static class C
-            {
-                public static string Run() => Distance("kitten", "sitting").ToString();
-                static int Distance(string first, string second)
+        var nested = TestSpan.Create("Math.Min(current[j - 1] + 1, previous[j] + 1)");
+        var test = Fixes.StatementOperations()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfConditions())
+            .WithSource($$"""
+                using System;
+                public static class C
                 {
-                    var previous = new int[second.Length + 1];
-                    var current = new int[second.Length + 1];
-                    for (var j = 0; j <= second.Length; j++) previous[j] = j;
-                    for (var i = 1; i <= first.Length; i++)
+                    public static string Run() => Distance("kitten", "sitting").ToString();
+                    static int Distance(string first, string second)
                     {
-                        current[0] = i;
-                        for (var j = 1; j <= second.Length; j++)
+                        var previous = new int[second.Length + 1];
+                        var current = new int[second.Length + 1];
+                        for (var j = 0; j <= second.Length; j++) previous[j] = j;
+                        for (var i = 1; i <= first.Length; i++)
                         {
-                            var cost = first[i - 1] == second[j - 1] ? 0 : 1;
-                            current[j] = Math.Min(Math.Min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
+                            current[0] = i;
+                            for (var j = 1; j <= second.Length; j++)
+                            {
+                                var cost = first[i - 1] == second[j - 1] ? 0 : 1;
+                                current[j] = Math.Min({{nested}}, previous[j - 1] + cost);
+                            }
+                            (previous, current) = (current, previous);
                         }
-                        (previous, current) = (current, previous);
+                        return previous[second.Length];
                     }
-                    return previous[second.Length];
                 }
-            }
-            """;
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        // The nested Min and its offsets form one finding; a[j - 1] alone is no calculation.
-        Assert.Single(await StatementOperationTestFixture.Diagnostics(document, includeReturns: true));
+                """)
+            .ExpectCompiles()
+            // The nested Min and its offsets form one finding; a[j - 1] alone is no calculation.
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .ExpectOutput("3");
+
         foreach (var key in new[] { StatementOperationCodeFixProvider.ExtractKey, StatementOperationCodeFixProvider.ExpandKey })
         {
-            var changed = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, key));
-            var text = (await changed.GetTextAsync()).ToString();
-            Assert.DoesNotContain("= j - 1;", text);
-            Assert.Equal("3", await StatementOperationTestFixture.Run(changed));
-            Assert.Empty(await StatementOperationTestFixture.Diagnostics(changed, includeReturns: true));
+            var outcome = await test
+                .Fix(StatementOperationAnalyzer.NestedRule, key).On(nested)
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectSameOutput()
+                .RunAsync();
+
+            Assert.DoesNotContain("= j - 1;", outcome.Text);
         }
     }
 
@@ -281,10 +316,10 @@ public sealed class GeneratedStepShapeTests
                 }
             }
             """.Replace("STATEMENT", statement);
-        var document = StatementOperationTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await StatementOperationTestFixture.Diagnostics(document, includeReturns: true));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
+            .WithAdditionalAnalyzers([new InlineConditionAnalyzer(), .. RelatedAnalyzers.OfConditions()])
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -306,8 +341,8 @@ public sealed class GeneratedStepShapeTests
                 }
             }
             """.Replace("CONDITION", condition);
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyzers.For<InlineConditionAnalyzer>(Projects.CSharp12)
+            .WithSource(source)
+            .RunAsync();
     }
 }

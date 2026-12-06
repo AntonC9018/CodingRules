@@ -47,7 +47,7 @@ After:
 
 ```csharp
 await Fixes.Pipelines()
-    .WithSource(source)                 // {|CR0400:…|} markers check id and span
+    .WithSource(source)                 // TestCode with InterpolateDiagnostic markers
     .WithEquivalenceKey(key)
     .WithIterations(3)
     .ExpectNoRemainingDiagnostics()
@@ -83,7 +83,7 @@ await Fixes.InlineConditions()
     .WithSource(TestCode.Create($$"""
         class C
         {
-            bool M(bool a, bool b) => {{InterpolateDiagnostic("a && b", InlineConditionAnalyzer.Rule)}};
+            bool M(bool a, bool b, bool c) => {{InterpolateDiagnostic("a && b || c", InlineConditionAnalyzer.MixedRule)}};
         }
         """))
     .WithEquivalenceKey(InlineConditionCodeFixProvider.ExpandKey)
@@ -113,9 +113,9 @@ public sealed class TupleDataAnalyzerTests : AnalyzerPolicyTests<TupleDataAnalyz
 {
     protected override DiagnosticDescriptor Rule => TupleDataAnalyzer.Rule;
 
-    // One declaration with exactly one finding, marked with {|#0:…|}.
-    protected override string Finding(string typeName) =>
-        $"class {typeName} {{ {{|#0:(int, int)|}} M() => default; }}";
+    // One declaration with exactly one finding.
+    protected override TestCode Finding(string typeName) => TestCode.Create(
+        $"class {typeName} {{ {InterpolateDiagnostic("(int, int)", TupleDataAnalyzer.Rule)} M() => default; }}");
 
     // Feature-specific tests only.
 }
@@ -149,23 +149,27 @@ Microsoft testing requires every reported diagnostic to be declared with its id 
 location. Current tests mostly check the id only:
 
 ```csharp
-var document = PipelineTestFixture.Document("… static object M(int[] xs) => xs.Select(x => F(F(F(x)))); …");
+var document = PipelineTestFixture.Document($"… static object M(int[] xs) => {expression}; …");
 Assert.Equal("CR0400", Assert.Single(await PipelineTestFixture.Diagnostics(document)).Id);
 ```
 
-With the builder, the source must mark the exact text the analyzer reports; a diagnostic that is
-missing, extra, or one character off fails the test:
+With the builder, the source marks the reported text with `InterpolateDiagnostic`; a diagnostic
+that is missing, extra, or one character off fails the test. Theory rows keep plain strings and
+the test body builds the `TestCode`:
 
 ```csharp
-.WithSource("… static object M(int[] xs) => {|CR0400:xs.Select(x => F(F(F(x))))|}; …")
+.WithSource(TestCode.Create(
+    $"… static object M(int[] xs) => {InterpolateDiagnostic(expression, PipelineAnalyzer.ProjectionRule)}; …"))
 ```
 
-That checks more, but each migrated test needs someone to find and mark the reported span; there
-are several hundred such sources. Options:
+That checks more, but each migrated test must know which text the diagnostic covers. Where the
+reported span is not the whole interpolated expression, the row needs a separate span argument.
+Options:
 
-1. Mark spans everywhere (stronger tests, slow migration).
-2. Add an id-only expectation for `ApplyAsync`, `.ExpectDiagnosticIds("CR0400")`, used where a
-   test never cared about location; mark spans only in tests about where a diagnostic is reported.
+1. Mark spans everywhere (stronger tests, slower migration).
+2. Add an id-only expectation for `ApplyAsync`, `.ExpectDiagnostics(PipelineAnalyzer.ProjectionRule)`
+   without a location, used where a test never cared about location; mark spans only in tests
+   about where a diagnostic is reported.
 
 ## Appendix: validated technical notes
 

@@ -5,9 +5,6 @@ namespace CodingRules;
 
 public sealed class PolicyRefinementTests
 {
-    private static readonly RoslynTestProject NamedArgumentsProject =
-        Projects.Preview.WithReference(typeof(AllowPositionalArgumentsAttribute).Assembly);
-
     [Theory]
     [InlineData("Equals", 0)]
     [InlineData("Equals1", 0)]
@@ -18,7 +15,7 @@ public sealed class PolicyRefinementTests
     {
         var arguments = TestSpan.Create("(\"a\",\"b\")");
         var call = count == 1 ? $"{name}{arguments}" : $"{name}(\"a\",\"b\")";
-        var test = Analyzers.For<NamedArgumentAnalyzer>(NamedArgumentsProject)
+        var test = Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource($"class C {{ static bool {name}(string left,string right) => left==right; static bool M() => {call}; }}");
         if (count == 1)
         {
@@ -33,7 +30,7 @@ public sealed class PolicyRefinementTests
     {
         var arguments = TestSpan.Create("(1,2)");
 
-        await Analyzers.For<NamedArgumentAnalyzer>(NamedArgumentsProject)
+        await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource($$"""
                 [assembly: CodingRules.AllowExternalPositionalArguments(assemblyName: "TestProject", declarationId: "M:C.Compare(System.Int32,System.Int32)~System.Boolean")]
                 class C

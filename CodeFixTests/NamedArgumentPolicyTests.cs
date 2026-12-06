@@ -10,9 +10,6 @@ namespace CodingRules;
 
 public sealed class NamedArgumentPolicyTests
 {
-    private static readonly RoslynTestProject BaseProject = Projects.Preview
-        .WithReference(typeof(AllowPositionalArgumentsAttribute).Assembly);
-
     [Theory]
     [InlineData("class C { [CodingRules.AllowPositionalArguments] static void M(int x,int y) {} static void F() => M(1,2); }", 0)]
     [InlineData("class C { [CodingRules.AllowPositionalArguments] static void M(int x,int y) {} static void M(string x,string y) {} static void F() => M(\"a\",\"b\"); }", 1)]
@@ -39,7 +36,7 @@ public sealed class NamedArgumentPolicyTests
     {
         if (expected == 0)
         {
-            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject).WithSource(source).RunAsync();
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
             return;
         }
 
@@ -53,7 +50,7 @@ public sealed class NamedArgumentPolicyTests
     [Fact]
     public async Task AnnotationSurvivesProducerMetadataAndIsBclOnly()
     {
-        var producer = BaseProject.CompileReference(
+        var producer = Projects.WithAttributes.CompileReference(
             "Producer",
             """
             public class P
@@ -65,7 +62,7 @@ public sealed class NamedArgumentPolicyTests
             """);
         var arguments = TestSpan.Create("(1, 2)");
         var outcome = await Fixes.NamedArguments()
-            .InProject(BaseProject.WithReference(producer))
+            .InProject(Projects.WithAttributes.WithReference(producer))
             .WithSource($$"""
                 class C
                 {
@@ -110,7 +107,7 @@ public sealed class NamedArgumentPolicyTests
     {
         var source = "class C { " + declaration + " static object F() => " + call + "; }";
         var arguments = TestSpan.Create("(1,2)");
-        var original = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        var original = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource(source.Mark(arguments))
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
             .RunAsync();
@@ -123,7 +120,7 @@ public sealed class NamedArgumentPolicyTests
         var entry = symbol.ContainingAssembly.Name + "::" + id.Replace("%", "%25").Replace("#", "%23").Replace(";", "%3B").Replace("|", "%7C");
         var config = "root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = malformed | Bad::M:%ZZ | " + entry + " | M:*\n";
 
-        var configured = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        var configured = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithEditorConfig(config)
             .WithSource(source)
             .RunAsync();
@@ -138,7 +135,7 @@ public sealed class NamedArgumentPolicyTests
 
         if (id.Contains('~'))
         {
-            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
                 .WithEditorConfig(config.Replace(entry, symbol.ContainingAssembly.Name + "::" + id.Substring(0, id.IndexOf('~'))))
                 .WithSource(source.Mark(arguments))
                 .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
@@ -150,7 +147,7 @@ public sealed class NamedArgumentPolicyTests
     public async Task FileValueReplacesGlobalAndCanceledResolutionDoesNotPoisonCache()
     {
         var arguments = TestSpan.Create("(1,2)");
-        var original = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        var original = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource($$"""
                 class C
                 {
@@ -196,7 +193,7 @@ public sealed class NamedArgumentPolicyTests
                 static int F(I c) => c.M(1,2);
             }
             """;
-        var original = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        var original = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource(source.Mark(arguments))
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
             .RunAsync();
@@ -206,7 +203,7 @@ public sealed class NamedArgumentPolicyTests
         var id = DocumentationCommentId.CreateDeclarationId(implementation)!;
         Assert.Contains("I#M", id);
 
-        var raw = await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        var raw = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + id)
             .WithSource(source.Mark(arguments))
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)

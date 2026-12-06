@@ -7,9 +7,6 @@ namespace CodingRules;
 
 public sealed class NamedArgumentReferenceTests
 {
-    private static readonly RoslynTestProject BaseProject = Projects.Preview
-        .WithReference(typeof(AllowPositionalArgumentsAttribute).Assembly);
-
     [Theory]
     [InlineData("2.0")]
     [InlineData("2.1")]
@@ -54,8 +51,8 @@ public sealed class NamedArgumentReferenceTests
     [Fact]
     public async Task MetadataConstructorRegistrationRoundtripsInNativeConfig()
     {
-        var producer = BaseProject.CompileReference("ExternalProducer", "public class P { public P(int x,int y) {} }");
-        var consumerProject = BaseProject.WithReference(producer);
+        var producer = Projects.WithAttributes.CompileReference("ExternalProducer", "public class P { public P(int x,int y) {} }");
+        var consumerProject = Projects.WithAttributes.WithReference(producer);
         var arguments = TestSpan.Create("(1,2)");
         var outcome = await Analyzers.For<NamedArgumentAnalyzer>(consumerProject)
             .WithSource($$"""
@@ -85,7 +82,7 @@ public sealed class NamedArgumentReferenceTests
     {
         var first = CompileSigned("A", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")] public class P { public static int M(int x,int y) => x; }");
         var second = CompileSigned("B", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")] public class Q {}");
-        var project = BaseProject.WithReference(first).WithReference(second);
+        var project = Projects.WithAttributes.WithReference(first).WithReference(second);
         var arguments = TestSpan.Create("(1,2)");
         var source = $$"""
             extern alias A;
@@ -121,7 +118,7 @@ public sealed class NamedArgumentReferenceTests
     private static MetadataReference CompileSigned(string alias, string source)
     {
         var key = (alias == "A" ? typeof(object).Assembly : typeof(Compilation).Assembly).GetName().GetPublicKey()!;
-        return BaseProject
+        return Projects.WithAttributes
             .WithCompilationOptions(options => options.WithCryptoPublicKey(ImmutableArray.Create(key)).WithPublicSign(true))
             .CompileReference("PolicyLibrary", source)
             .WithAliases([alias]);

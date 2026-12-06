@@ -8,9 +8,6 @@ namespace CodingRules;
 
 public sealed class NamedArgumentClassificationTests
 {
-    private static readonly RoslynTestProject BaseProject = Projects.Preview
-        .WithReference(typeof(AllowPositionalArgumentsAttribute).Assembly);
-
     [Theory]
     [InlineData("delegate*<(int x,int y),void>", "delegate*<(int a,int b),void>", true)]
     [InlineData("delegate*<(int x,int y)>", "delegate*<(int a,int b)>", true)]
@@ -24,7 +21,7 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("delegate*<(int x,int y),int>", "delegate*<(int a,int b),long>", false)]
     public async Task FunctionPointerSignaturesIgnoreOnlyTupleLabels(string first, string second, bool positive)
     {
-        var unsafeProject = BaseProject.WithCompilationOptions(options => options.WithAllowUnsafe(true));
+        var unsafeProject = Projects.WithAttributes.WithCompilationOptions(options => options.WithAllowUnsafe(true));
         var source = "unsafe class C { static void M(" + first + " first," + second
             + " second) {} static void F() => M(default,default); }";
         if (!positive)
@@ -51,7 +48,7 @@ public sealed class NamedArgumentClassificationTests
         var source = "class C { static int M(int first, int second = 0) => first + second; static int F(int first, int second) => " + call + "; }";
         if (expected is null)
         {
-            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject).WithSource(source).RunAsync();
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
             return;
         }
 
@@ -79,7 +76,7 @@ public sealed class NamedArgumentClassificationTests
         var source = "class C { " + declaration + " static int F() => " + call + "; }";
         if (!positive)
         {
-            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject).WithSource(source).RunAsync();
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
             return;
         }
 
@@ -90,7 +87,7 @@ public sealed class NamedArgumentClassificationTests
     [Fact]
     public async Task NamesCannotEnableRemappedOverload()
     {
-        await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource("""
                 class V { public static implicit operator V(int value) => new(); public static implicit operator V(bool value) => new(); }
                 class C { static string M(V x,V y) => "original"; static string M(bool y,int x) => "swapped"; static string F() => M(1,true); }
@@ -108,7 +105,7 @@ public sealed class NamedArgumentClassificationTests
             + firstOuter + ">.Inner<(int,int)>(),new Outer<long>.Inner<(int,int)>()); }";
         if (!positive)
         {
-            await Analyzers.For<NamedArgumentAnalyzer>(BaseProject).WithSource(source).RunAsync();
+            await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes).WithSource(source).RunAsync();
             return;
         }
 
@@ -128,7 +125,7 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("System.IO.Path.Combine(\"a\",\"b\",\"c\",\"d\")")]
     public async Task ExactFrameworkExceptions(string call)
     {
-        await Analyzers.For<NamedArgumentAnalyzer>(BaseProject)
+        await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
             .WithSource("class C { static object F() => " + call + "; }")
             .RunAsync();
     }
@@ -158,7 +155,7 @@ public sealed class NamedArgumentClassificationTests
     public async Task OldLanguageCompletesLaterArgumentsWithoutChangingExpressions()
     {
         var arguments = TestSpan.Create("(/*a*/1, /*b*/2, /*c*/\"tail\")");
-        var project = BaseProject
+        var project = Projects.WithAttributes
             .WithLanguageVersion(LanguageVersion.CSharp7_1)
             .WithNullable(NullableContextOptions.Disable);
         var outcome = await FixCall(

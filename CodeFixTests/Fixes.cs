@@ -20,8 +20,7 @@ internal static class Fixes
 
     public static CodeFixTestBuilder<NamedArgumentAnalyzer, NamedArgumentCodeFixProvider, DefaultVerifier> NamedArguments()
     {
-        var project = Projects.Preview.WithReference(typeof(AllowPositionalArgumentsAttribute).Assembly);
-        return For<NamedArgumentAnalyzer, NamedArgumentCodeFixProvider>(project);
+        return For<NamedArgumentAnalyzer, NamedArgumentCodeFixProvider>(Projects.WithAttributes);
     }
 
     public static CodeFixTestBuilder<PipelineAnalyzer, PipelineCodeFixProvider, DefaultVerifier> Pipelines()

@@ -1,39 +1,28 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
-public sealed class ContractParameterAnalyzerTests
+public sealed class ContractParameterAnalyzerTests : AnalyzerPolicyTests<ContractParameterAnalyzer>
 {
-    private static readonly ImmutableArray<MetadataReference> References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-        .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToImmutableArray<MetadataReference>();
+    private static readonly RoslynTestProject Project = Projects.CSharp12.WithCompilationOptions(
+        options => options.WithAllowUnsafe(true));
+
+    protected override DiagnosticDescriptor Rule => ContractParameterAnalyzer.Rule;
 
     [Fact]
     public async Task ReportsOwnedContractsOnceAndAcceptsReviewedStaticAndExternalShapes()
     {
-        var sources = new[] { Fixture("Findings.cs"), Fixture("Accepted.cs") };
-        var diagnostics = await Analyze(sources);
-        Assert.Equal(4, diagnostics.Length);
-        var expected = sources[0].Split('\n').Select((line, index) => (line, index))
-            .Where(item => item.line.Contains("// CR1000: "))
-            .Select(item => (item.index, item.line.IndexOf(item.line.Split("// CR1000: ")[1].Trim(), StringComparison.Ordinal)));
-        Assert.Equal(expected, diagnostics.Select(item =>
-        {
-            var position = item.Location.GetLineSpan().StartLinePosition;
-            return (position.Line, position.Character);
-        }));
-        Assert.All(diagnostics, diagnostic =>
-        {
-            Assert.Equal(DiagnosticIds.ContractParameterGroup, diagnostic.Id);
-            Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-            Assert.Equal("Test0.cs", diagnostic.Location.GetLineSpan().Path);
-            Assert.Contains("cohesive inputs", diagnostic.GetMessage());
-        });
-        Assert.Equal(new[] { "Create", "Visit", "Merge", "ImportedLessonHandler" },
-            diagnostics.Select(Text));
+        var findings = ConsumerFixture.Read("ContractParameters", "Findings.cs");
+        var outcome = await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .WithSource(findings)
+            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("ContractParameters", "Accepted.cs"))
+            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .RunAsync();
+
+        Assert.Equal(4, outcome.Diagnostics.Length);
+        Assert.All(outcome.Diagnostics, diagnostic => Assert.Contains("cohesive inputs", diagnostic.GetMessage()));
     }
 
     [Theory]
@@ -64,138 +53,121 @@ public sealed class ContractParameterAnalyzerTests
     [InlineData("interface C { int this[int a, int b, int c, int d] { get; } }", 0)]
     public async Task CountsDeclaredSlotsAtFourWithinAcceptedCallableCategories(string source, int count)
     {
-        var diagnostics = await Analyze([source]);
-        Assert.Equal(count, diagnostics.Length);
+        var outcome = await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .WithSource(source)
+            .ExpectDiagnosticCount(Rule, count)
+            .RunAsync();
+
         if (count == 1)
         {
             var declarationCount = source.Contains("int e", StringComparison.Ordinal) ? 5 : 4;
-            Assert.Contains($"the {declarationCount} parameters", diagnostics[0].GetMessage());
+            Assert.Contains($"the {declarationCount} parameters", outcome.Diagnostics[0].GetMessage());
         }
     }
 
     [Fact]
     public async Task OwnsLocalInheritedAndGenericContractsWithoutRepeatingImplementations()
     {
-        var diagnostics = await Analyze(["""
-            interface I<T> { void M(T a, T b, T c, T d); }
-            interface IDerived : I<int> { }
-            class C : IDerived { public virtual void M(int a, int b, int c, int d) { } }
-            class D : C { public sealed override void M(int a, int b, int c, int d) { } }
-            class E : I<string> { void I<string>.M(string a, string b, string c, string d) { } }
-            """]);
-        Assert.Equal("M", Text(Assert.Single(diagnostics)));
-        Assert.Equal(0, diagnostics[0].Location.GetLineSpan().StartLinePosition.Line);
+        var method = TestSpan.Create("M");
+
+        await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .WithSource($$"""
+                interface I<T> { void {{method}}(T a, T b, T c, T d); }
+                interface IDerived : I<int> { }
+                class C : IDerived { public virtual void M(int a, int b, int c, int d) { } }
+                class D : C { public sealed override void M(int a, int b, int c, int d) { } }
+                class E : I<string> { void I<string>.M(string a, string b, string c, string d) { } }
+                """)
+            .ExpectDiagnostic(Rule, method)
+            .RunAsync();
     }
 
     [Fact]
     public async Task NewContractAndUnrelatedTryFormatSpellingAreStillOwned()
     {
-        var diagnostics = await Analyze(["""
-            interface I { void M(int a, int b, int c, int d); }
-            interface J : I { new void M(int a, int b, int c, int d); }
-            class C { public virtual void TryFormat(int a, int b, int c, int d) { } }
-            """]);
-        Assert.Equal(new[] { "M", "M", "TryFormat" }, diagnostics.Select(Text));
+        var baseMethod = TestSpan.Create("M");
+        var newMethod = TestSpan.Create("M");
+        var tryFormat = TestSpan.Create("TryFormat");
+
+        await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .WithSource($$"""
+                interface I { void {{baseMethod}}(int a, int b, int c, int d); }
+                interface J : I { new void {{newMethod}}(int a, int b, int c, int d); }
+                class C { public virtual void {{tryFormat}}(int a, int b, int c, int d) { } }
+                """)
+            .ExpectDiagnostic(Rule, baseMethod)
+            .ExpectDiagnostic(Rule, newMethod)
+            .ExpectDiagnostic(Rule, tryFormat)
+            .RunAsync();
     }
 
     [Fact]
     public async Task ExternalMetadataContractIsExemptWhileLocalContractStillReports()
     {
-        var external = CSharpCompilation.Create("External", [CSharpSyntaxTree.ParseText("""
+        var external = Project.CompileReference("External", """
             public interface IExternal<T> { void M(T a, T b, T c, T d); }
             public abstract class ExternalBase { public abstract void N(int a, int b, int c, int d); }
-            """)], References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        using var stream = new MemoryStream();
-        Assert.True(external.Emit(stream).Success);
-        var reference = MetadataReference.CreateFromImage(stream.ToArray());
-        var diagnostics = await Analyze(["""
-            interface ILocal { void Own(int a, int b, int c, int d); }
-            abstract class C : ExternalBase, IExternal<int>, ILocal
-            {
-                public virtual void M(int a, int b, int c, int d) { }
-                public abstract override void N(int a, int b, int c, int d);
-                public virtual void Own(int a, int b, int c, int d) { }
-            }
-            """], additionalReference: reference);
-        Assert.Equal("Own", Text(Assert.Single(diagnostics)));
-        Assert.Equal(0, diagnostics[0].Location.GetLineSpan().StartLinePosition.Line);
+            """);
+        var own = TestSpan.Create("Own");
+
+        await Analyzers.For<ContractParameterAnalyzer>(Project.WithReference(external))
+            .WithSource($$"""
+                interface ILocal { void {{own}}(int a, int b, int c, int d); }
+                abstract class C : ExternalBase, IExternal<int>, ILocal
+                {
+                    public virtual void M(int a, int b, int c, int d) { }
+                    public abstract override void N(int a, int b, int c, int d);
+                    public virtual void Own(int a, int b, int c, int d) { }
+                }
+                """)
+            .ExpectDiagnostic(Rule, own)
+            .RunAsync();
     }
 
     [Fact]
     public async Task CallbacksAndOverloadFamiliesHaveNoIndependentCountFinding()
     {
-        Assert.Empty(await Analyze(["""
-            class C
-            {
-                public C(int a, int b, int c, int d) { }
-                public static void M(int a, int b, int c, string d) { }
-                public static void M(int a, int b, int c, int d) { }
-                public void N(int a, int b, int c, int d)
+        await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .WithSource("""
+                class C
                 {
-                    System.Action<int, int, int, int> lambda = (a, b, c, d) => { };
-                    System.Action<int, int, int, int> anonymous = delegate(int a, int b, int c, int d) { };
-                    void Local(int a, int b, int c, int d) { }
-                    Local(a, b, c, d);
+                    public C(int a, int b, int c, int d) { }
+                    public static void M(int a, int b, int c, string d) { }
+                    public static void M(int a, int b, int c, int d) { }
+                    public void N(int a, int b, int c, int d)
+                    {
+                        System.Action<int, int, int, int> lambda = (a, b, c, d) => { };
+                        System.Action<int, int, int, int> anonymous = delegate(int a, int b, int c, int d) { };
+                        void Local(int a, int b, int c, int d) { }
+                        Local(a, b, c, d);
+                    }
                 }
-            }
-            """]));
-    }
-
-    [Theory]
-    [InlineData("Test.g.cs", "")]
-    [InlineData("Test.cs", "// <auto-generated/>\n")]
-    [InlineData("Test.cs", "[System.CodeDom.Compiler.GeneratedCode(\"test\", \"1\")]\n")]
-    public async Task SkipsGeneratedContracts(string path, string prefix)
-    {
-        Assert.Empty(await Analyze([prefix + "interface I { void M(int a, int b, int c, int d); }"], path: path));
+                """)
+            .RunAsync();
     }
 
     [Fact]
     public async Task GeneratedOrSuppressedContractsDoNotMoveFindingsToImplementations()
     {
-        Assert.Empty(await Analyze(["""
-            // <auto-generated/>
-            interface IGenerated { void M(int a, int b, int c, int d); }
-            """, """
-            interface IOwned
-            {
-            #pragma warning disable CR1000
-                void N(int a, int b, int c, int d);
-            #pragma warning restore CR1000
-            }
-            class C : IGenerated, IOwned
-            {
-                public virtual void M(int a, int b, int c, int d) { }
-                public virtual void N(int a, int b, int c, int d) { }
-            }
-            """]));
-    }
-
-    [Theory]
-    [InlineData(ReportDiagnostic.Suppress, 0)]
-    [InlineData(ReportDiagnostic.Error, 1)]
-    public async Task HonorsSeverityConfiguration(ReportDiagnostic severity, int count)
-    {
-        var diagnostics = await Analyze(["interface I { void M(int a, int b, int c, int d); }"], severity: severity);
-        Assert.Equal(count, diagnostics.Length);
-        if (count > 0) Assert.Equal(DiagnosticSeverity.Error, diagnostics[0].Severity);
-    }
-
-    [Fact]
-    public async Task HonorsScopedSuppressionsWithoutHidingNeighbors()
-    {
-        var diagnostics = await Analyze(["""
-            interface I
-            {
-            #pragma warning disable CR1000
-                void First(int a, int b, int c, int d);
-            #pragma warning restore CR1000
-                [System.Diagnostics.CodeAnalysis.SuppressMessage("Readability", "CR1000", Justification = "Migration deferred")]
-                void Second(int a, int b, int c, int d);
-                void Neighbor(int a, int b, int c, int d);
-            }
-            """]);
-        Assert.Equal("Neighbor", Text(Assert.Single(diagnostics)));
+        await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .WithSource("""
+                // <auto-generated/>
+                interface IGenerated { void M(int a, int b, int c, int d); }
+                """)
+            .WithAdditionalSource("Owned.cs", """
+                interface IOwned
+                {
+                #pragma warning disable CR1000
+                    void N(int a, int b, int c, int d);
+                #pragma warning restore CR1000
+                }
+                class C : IGenerated, IOwned
+                {
+                    public virtual void M(int a, int b, int c, int d) { }
+                    public virtual void N(int a, int b, int c, int d) { }
+                }
+                """)
+            .RunAsync();
     }
 
     [Theory]
@@ -207,63 +179,65 @@ public sealed class ContractParameterAnalyzerTests
     [InlineData("interface I { void M(int a, int b, int c, ); }")]
     public async Task SkipsInvalidSignatures(string source)
     {
-        Assert.Empty(await Analyze([source], requireCompilation: false));
+        await Analyzers.For<ContractParameterAnalyzer>(Project)
+            .AllowCompilerErrors()
+            .WithSource(source)
+            .RunAsync();
     }
-
-    private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ContractParameters", name));
 
     [Fact]
     public async Task ExplicitExternalDelegateMarkerDoesNotExemptOrdinaryOrLocallyOwnedContracts()
     {
-        var diagnostics = await Analyze(["""
-            using CodingRules;
-            class Local { }
-            [ExternalSignature(typeof(System.Console), nameof(System.Console.WriteLine))]
-            delegate void External(int a, int b, int c, int d);
-            [ExternalSignature(typeof(Local), "M")]
-            delegate void LocallyOwned(int a, int b, int c, int d);
-            [ExternalSignature(typeof(System.Console), " ")]
-            delegate void MissingMember(int a, int b, int c, int d);
-            delegate void Ordinary(int a, int b, int c, int d);
-            interface I { void Own(int a, int b, int c, int d); }
-            """], additionalReference: MetadataReference.CreateFromFile(typeof(ExternalSignatureAttribute).Assembly.Location));
-        Assert.Equal(new[] { "LocallyOwned", "MissingMember", "Ordinary", "Own" }, diagnostics.Select(Text));
+        var locallyOwned = TestSpan.Create("LocallyOwned");
+        var missingMember = TestSpan.Create("MissingMember");
+        var ordinary = TestSpan.Create("Ordinary");
+        var own = TestSpan.Create("Own");
+
+        await Analyzers.For<ContractParameterAnalyzer>(Project.WithReference(typeof(ExternalSignatureAttribute).Assembly))
+            .WithSource($$"""
+                using CodingRules;
+                class Local { }
+                [ExternalSignature(typeof(System.Console), nameof(System.Console.WriteLine))]
+                delegate void External(int a, int b, int c, int d);
+                [ExternalSignature(typeof(Local), "M")]
+                delegate void {{locallyOwned}}(int a, int b, int c, int d);
+                [ExternalSignature(typeof(System.Console), " ")]
+                delegate void {{missingMember}}(int a, int b, int c, int d);
+                delegate void {{ordinary}}(int a, int b, int c, int d);
+                interface I { void {{own}}(int a, int b, int c, int d); }
+                """)
+            .ExpectDiagnostic(Rule, locallyOwned)
+            .ExpectDiagnostic(Rule, missingMember)
+            .ExpectDiagnostic(Rule, ordinary)
+            .ExpectDiagnostic(Rule, own)
+            .RunAsync();
     }
 
     [Fact]
     public async Task SourceDeclaredExternalSignatureLookalikeDoesNotSuppressContractReview()
     {
-        var diagnostics = await Analyze(["""
-            namespace CodingRules
-            {
-                [System.AttributeUsage(System.AttributeTargets.Delegate)]
-                public sealed class ExternalSignatureAttribute : System.Attribute
+        var stillOwned = TestSpan.Create("StillOwned");
+
+        await Analyzers.For<ContractParameterAnalyzer>(Project.WithReference(typeof(ExternalSignatureAttribute).Assembly))
+            .WithSource($$"""
+                namespace CodingRules
                 {
-                    public ExternalSignatureAttribute(System.Type type, string name) { }
+                    [System.AttributeUsage(System.AttributeTargets.Delegate)]
+                    public sealed class ExternalSignatureAttribute : System.Attribute
+                    {
+                        public ExternalSignatureAttribute(System.Type type, string name) { }
+                    }
                 }
-            }
-            [CodingRules.ExternalSignature(typeof(System.Console), "WriteLine")]
-            delegate void StillOwned(int a, int b, int c, int d);
-            """], additionalReference: MetadataReference.CreateFromFile(typeof(ExternalSignatureAttribute).Assembly.Location));
-        Assert.Equal("StillOwned", Text(Assert.Single(diagnostics)));
+                [CodingRules.ExternalSignature(typeof(System.Console), "WriteLine")]
+                delegate void {{stillOwned}}(int a, int b, int c, int d);
+                """)
+            .ExpectDiagnostic(Rule, stillOwned)
+            .RunAsync();
     }
 
-    private static string Text(Diagnostic diagnostic) => diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan);
-
-    private static async Task<ImmutableArray<Diagnostic>> Analyze(string[] sources, string? path = null,
-        ReportDiagnostic severity = ReportDiagnostic.Default, bool requireCompilation = true, MetadataReference? additionalReference = null)
+    protected override PolicyFinding Finding(string typeName)
     {
-        var trees = sources.Select((source, index) => CSharpSyntaxTree.ParseText(source,
-            new CSharpParseOptions(LanguageVersion.CSharp12), path: path ?? $"Test{index}.cs"));
-        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
-            nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true,
-            specificDiagnosticOptions: ImmutableDictionary<string, ReportDiagnostic>.Empty.Add(DiagnosticIds.ContractParameterGroup, severity));
-        var references = additionalReference is null ? References : References.Add(additionalReference);
-        var compilation = CSharpCompilation.Create("ContractTests", trees, references, options);
-        if (requireCompilation) Assert.Empty(compilation.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error));
-        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new ContractParameterAnalyzer()))
-            .GetAnalyzerDiagnosticsAsync();
-        Assert.All(diagnostics, item => Assert.Equal(DiagnosticIds.ContractParameterGroup, item.Id));
-        return diagnostics.OrderBy(item => item.Location.SourceTree!.FilePath).ThenBy(item => item.Location.SourceSpan.Start).ToImmutableArray();
+        var reported = TestSpan.Create("M");
+        return new PolicyFinding($"interface {typeName} {{ void {reported}(int a, int b, int c, int d); }}", reported);
     }
 }

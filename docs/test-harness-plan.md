@@ -11,13 +11,12 @@ on 2026-12-06; technical notes are in the appendix.
 ```csharp
 internal static class Fixes
 {
+    // The builder constructor becomes public and takes the project.
     public static CodeFixTestBuilder<PipelineAnalyzer, PipelineCodeFixProvider, DefaultVerifier> Pipelines()
-        => CodeFixTestBuilder.For<PipelineAnalyzer, PipelineCodeFixProvider, DefaultVerifier>()
-            .InProject(Projects.Preview);
+        => new(Projects.Preview);
 
     public static CodeFixTestBuilder<InlineConditionAnalyzer, InlineConditionCodeFixProvider, DefaultVerifier> InlineConditions()
-        => CodeFixTestBuilder.For<InlineConditionAnalyzer, InlineConditionCodeFixProvider, DefaultVerifier>()
-            .InProject(Projects.CSharp12);
+        => new(Projects.CSharp12);
 }
 
 internal static class Projects
@@ -146,10 +145,27 @@ severity, honours scoped `#pragma` and `[SuppressMessage]` without hiding a neig
 
 ## Open question
 
-Markers must match each diagnostic's exact span. Most current tests only check ids, so migrating
-means writing markup for several hundred sources. That makes the tests stronger, but slower to
-migrate. The alternative is an id-only expectation (`ExpectDiagnosticIds("CR0400")`) for
-`ApplyAsync`.
+Microsoft testing requires every reported diagnostic to be declared with its id and its exact
+location. Current tests mostly check the id only:
+
+```csharp
+var document = PipelineTestFixture.Document("… static object M(int[] xs) => xs.Select(x => F(F(F(x)))); …");
+Assert.Equal("CR0400", Assert.Single(await PipelineTestFixture.Diagnostics(document)).Id);
+```
+
+With the builder, the source must mark the exact text the analyzer reports; a diagnostic that is
+missing, extra, or one character off fails the test:
+
+```csharp
+.WithSource("… static object M(int[] xs) => {|CR0400:xs.Select(x => F(F(F(x))))|}; …")
+```
+
+That checks more, but each migrated test needs someone to find and mark the reported span; there
+are several hundred such sources. Options:
+
+1. Mark spans everywhere (stronger tests, slow migration).
+2. Add an id-only expectation for `ApplyAsync`, `.ExpectDiagnosticIds("CR0400")`, used where a
+   test never cared about location; mark spans only in tests about where a diagnostic is reported.
 
 ## Appendix: validated technical notes
 

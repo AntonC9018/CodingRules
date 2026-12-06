@@ -1,5 +1,3 @@
-using System.Linq;
-using System.Threading.Tasks;
 using Xunit;
 
 namespace CodingRules;
@@ -9,7 +7,7 @@ public sealed class PipelineSourceTests
     [Fact]
     public async Task PinnedWeightedTagBlocksAreAccepted()
     {
-        const string source="""
+        const string source = """
             using System.Linq; using System.Collections.Generic; using System.Collections.Immutable;
             class C {
               sealed record Tag(string Name);
@@ -27,14 +25,13 @@ public sealed class PipelineSourceTests
               }
             }
             """;
-        var document=PipelineTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(source).RunAsync();
     }
+
     [Fact]
     public async Task PinnedFormattableRendererBlockIsAccepted()
     {
-        const string source="""
+        const string source = """
             using System;using System.Linq;using System.Collections.Generic;using System.Collections.Immutable;
             class C{sealed record Skill(string Text);sealed record Language(string Name);sealed record Level(string Value);sealed record Info(Language Language,Level GeneralProficiencyLevel,ImmutableArray<Skill> Skills);
             static string Convert(string x)=>x;static FormattableString Join(IEnumerable<FormattableString> xs,string separator)=>$"{string.Join(separator,xs)}";
@@ -44,14 +41,13 @@ public sealed class PipelineSourceTests
             #line default
             return rows;}}
             """;
-        var document=PipelineTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(source).RunAsync();
     }
+
     [Fact]
     public async Task PinnedRowInitializerAndSimpleTagConstructionRemainAllowed()
     {
-        const string source="""
+        const string source = """
             using System.Linq;using System.Collections.Generic;
             class C{sealed record Field(string Value);sealed class Row{public string[] Fields{get;init;}=null!;public int LineNumber{get;init;}}sealed record Tag(string Name);
             static object M(List<List<Field>> rows){
@@ -61,17 +57,27 @@ public sealed class PipelineSourceTests
             }
             static object Tags(Tag[] tags)=>tags.Select(static tag=>new Tag(tag.Name));}
             """;
-        var document=PipelineTestFixture.Document(source);await StatementOperationTestFixture.Compiles(document);Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(source).RunAsync();
     }
+
     [Theory]
     [InlineData("ToImmutableDictionary(x=>x.TargetTag)","Core/Database/ExperienceDatabase.cs",1239)]
     [InlineData("ToDictionary(static tag=>tag.Name,StringComparer.OrdinalIgnoreCase)","Core/Database/Tag.cs",1046)]
     [InlineData("ToImmutableDictionary(x=>x.TargetTag,x=>x.Value)","Core/Database/ExperienceDatabase.cs",1388)]
     public async Task PinnedMaterializersUseTheirActualSelectorParameterNames(string expression,string file,int line)
     {
-        var source="using System;using System.Linq;using System.Collections.Immutable;class C{sealed record Tag(string Name,string TargetTag,int Value);static object M(ImmutableArray<Tag> tags){\n#line "+line+" \""+file+"\"\nreturn tags."+expression+";\n#line default\n}}";
-        var document=PipelineTestFixture.Document(source);await StatementOperationTestFixture.Compiles(document);
-        var diagnostic=Assert.Single(await PipelineTestFixture.Diagnostics(document));Assert.Equal("CR0402",diagnostic.Id);Assert.Equal(file,diagnostic.Location.GetMappedLineSpan().Path);
-        var changed=await PipelineTestFixture.Fix(document,PipelineCodeFixProvider.SelectorsKey);Assert.Empty(await PipelineTestFixture.Diagnostics(changed));
+        var source = "using System;using System.Linq;using System.Collections.Immutable;class C{sealed record Tag(string Name,string TargetTag,int Value);static object M(ImmutableArray<Tag> tags){\n#line "+line+" \""+file+"\"\nreturn tags."+expression+";\n#line default\n}}";
+        var original = await Fixes.Pipelines()
+            .WithSource(source)
+            .ExpectDiagnostic(PipelineAnalyzer.SelectorsRule)
+            .RunAsync();
+        Assert.Equal(file, Assert.Single(original.Diagnostics).Location.GetMappedLineSpan().Path);
+
+        await Fixes.Pipelines()
+            .WithSource(source)
+            .Fix(PipelineAnalyzer.SelectorsRule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 }

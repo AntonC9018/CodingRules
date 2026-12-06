@@ -1,5 +1,6 @@
 <Project Sdk="Anton.SourceGeneration.Sdk/1.1.2">
   <ItemGroup>
+    <Compile Include="../TestSupport/*.cs" Link="TestSupport/%(Filename)%(Extension)" />
     <None Include="../Package/CodingRules.Package.csproj" Link="AgentGuidance/Package/CodingRules.Package.csproj" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Package/buildTransitive/*" Link="AgentGuidance/Package/buildTransitive/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../docs/agent-coding-rules.md" Link="AgentGuidance/docs/agent-coding-rules.md" CopyToOutputDirectory="PreserveNewest" />

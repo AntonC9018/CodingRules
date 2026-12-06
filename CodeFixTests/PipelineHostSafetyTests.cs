@@ -1,12 +1,13 @@
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
 public sealed class PipelineHostSafetyTests
 {
-    private const string Prelude="using System;using System.Linq;using System.Collections.Generic;class C{static int F(int x)=>x;";
+    private const string Prelude = "using System;using System.Linq;using System.Collections.Generic;class C{static int F(int x)=>x;";
+
     [Theory]
     [InlineData("static object M(int[] xs)=>xs.Select(x=>F(x)+1);")]
     [InlineData("object P=>new[]{1}.Select(x=>F(x)+1);")]
@@ -22,16 +23,20 @@ public sealed class PipelineHostSafetyTests
     [InlineData("static object M(object value)=>value switch{int[] xs when xs.Select(x=>F(x)+1).Any()=>xs,_=>value};")]
     public async Task AllHostsAcceptFormulasAndRetainNestedCallStageInvocation(string member)
     {
-        var formula=PipelineTestFixture.Document(Prelude+member+"}");
-        await StatementOperationTestFixture.Compiles(formula);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(formula));
-        var document=PipelineTestFixture.Document(Prelude+member.Replace("F(x)", "F(F(F(x)))")+"}");
-        await StatementOperationTestFixture.Compiles(document);
-        var diagnostic=Assert.Single(await PipelineTestFixture.Diagnostics(document));
-        var actions=await PipelineTestFixture.Actions(document,diagnostic);
-        Assert.NotEmpty(actions);
-        foreach(var action in actions){var changed=await PipelineTestFixture.Fix(document,action.EquivalenceKey!);Assert.Empty(await PipelineTestFixture.Diagnostics(changed));}
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(Prelude + member + "}").RunAsync();
+
+        var test = Fixes.Pipelines()
+            .WithSource(Prelude + member.Replace("F(x)", "F(F(F(x)))") + "}")
+            .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule)
+            .ExpectFixes(
+                PipelineAnalyzer.ProjectionRule,
+                span: null,
+                PipelineCodeFixProvider.ExtractKey,
+                PipelineCodeFixProvider.BlockKey);
+        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).OnSingle());
+        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle());
     }
+
     [Theory]
     [InlineData("using System.Linq.Expressions;", "Expression<Func<int[],object>> tree=xs=>xs.Select(x=>F(F(F(x)))+1);", "")]
     [InlineData("", "var p=new[]{1}.AsQueryable().Select(x=>F(F(F(x)))+1);", "")]
@@ -44,41 +49,85 @@ public sealed class PipelineHostSafetyTests
     [InlineData("", "var p=new[]{1}.Select(x=>{Func<int> nested=()=>Line(x);var a=F(x);var b=F(a);return b+nested();});", "static int Line(int x,[System.Runtime.CompilerServices.CallerLineNumber]int line=0)=>x+line;")]
     public async Task IndividualUnsafeMovesAreSilent(string imports,string body,string members)
     {
-        var document=PipelineTestFixture.Document(imports+Prelude+members+"static void M(){"+body+"}}");
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(imports + Prelude + members + "static void M(){" + body + "}}")
+            .RunAsync();
     }
+
     [Fact]
     public async Task NestedCallsOutsideLambdasUseFrozenCR0300AndExpandedChainIsCompliant()
     {
-        const string members="class C{static int Read(int x)=>x;static int Normalize(int x)=>x;static int Parse(int x)=>x;static void Consume(int x){}";
-        var nested=PipelineTestFixture.Document(members+"static void M(int input){Consume(Parse(Normalize(Read(input))));}}");
-        Assert.Empty(await PipelineTestFixture.Diagnostics(nested));
-        Assert.Equal("CR0300",Assert.Single(await StatementOperationTestFixture.Diagnostics(nested)).Id);
-        foreach(var key in new[]{StatementOperationCodeFixProvider.ExtractKey,StatementOperationCodeFixProvider.ExpandKey}){
-            var saved=await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(nested,key));
-            await StatementOperationTestFixture.Compiles(saved);Assert.Empty(await PipelineTestFixture.Diagnostics(saved,true));
-        }
-        var expanded=PipelineTestFixture.Document(members+"static void M(int input){var raw=Read(input);var normalized=Normalize(raw);var result=Parse(normalized);Consume(result);}}");
-        Assert.Empty(await PipelineTestFixture.Diagnostics(expanded,true));
+        const string members = "class C{static int Read(int x)=>x;static int Normalize(int x)=>x;static int Parse(int x)=>x;static void Consume(int x){}";
+        var nested = Fixes.StatementOperations()
+            .WithAdditionalAnalyzers(new PipelineAnalyzer(), new InlineConditionAnalyzer())
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfConditions())
+            .WithSource(members + "static void M(int input){Consume(Parse(Normalize(Read(input))));}}")
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule);
+        await ExpectClean(nested.Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle());
+        await ExpectClean(nested.Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).OnSingle());
+
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfPipelines())
+            .WithSource(members + "static void M(int input){var raw=Read(input);var normalized=Normalize(raw);var result=Parse(normalized);Consume(result);}}")
+            .RunAsync();
     }
+
     [Fact]
     public async Task IndexedWholeParameterBridgeIsSimpleAndNestedBridgeKeepsCR0300()
     {
-        const string source="using System.Linq;class C{static int Project(int x,int index)=>x+index;sealed record Row(int Value);static object Simple(int[] xs)=>xs.Select((x,index)=>Project(x,index));static object Nested(int[] xs)=>xs.Select((x,index)=>new Row(Project(Project(x,index),index)));}";
-        var document=PipelineTestFixture.Document(source);
-        Assert.Equal(new[]{"CR0400","CR0300"},(await PipelineTestFixture.Diagnostics(document,true)).Select(diagnostic=>diagnostic.Id));
-        var changed=await PipelineTestFixture.Fix(document,PipelineCodeFixProvider.ExtractKey);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(changed,true));
+        var nested = TestSpan.Create("Project(Project(x, index), index)");
+        var projection = TestSpan.Create($"(x, index) => new Row({nested})");
+
+        await Fixes.Pipelines()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfPipelines())
+            .WithSource($$"""
+                using System.Linq;
+                class C
+                {
+                    static int Project(int x, int index) => x + index;
+                    sealed record Row(int Value);
+                    static object Simple(int[] xs) => xs.Select((x, index) => Project(x, index));
+                    static object Nested(int[] xs) => xs.Select({{projection}});
+                }
+                """)
+            .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule, projection)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
+            .Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).On(projection)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
+
     [Fact]
     public async Task NarrowedNullableCapturePreservesItsFlowForBothActions()
     {
-        const string source="using System.Linq;class C{static int F(int x)=>x;static object M(int[] xs,string? text){if(text is null)return xs;return xs.Select(x=>F(F(F(text.Length)))+1);}}";
-        var document=PipelineTestFixture.Document(source);await StatementOperationTestFixture.Compiles(document);
-        var diagnostic=Assert.Single(await PipelineTestFixture.Diagnostics(document));
-        var actions=await PipelineTestFixture.Actions(document,diagnostic);
-        Assert.Equal(2,actions.Count);
-        foreach(var action in actions){var changed=await PipelineTestFixture.Fix(document,action.EquivalenceKey!);Assert.Empty(await PipelineTestFixture.Diagnostics(changed));}
+        var projection = TestSpan.Create("x => F(F(F(text.Length))) + 1");
+        var test = Fixes.Pipelines()
+            .WithSource($$"""
+                using System.Linq;
+                class C
+                {
+                    static int F(int x) => x;
+                    static object M(int[] xs, string? text)
+                    {
+                        if (text is null) return xs;
+                        return xs.Select({{projection}});
+                    }
+                }
+                """)
+            .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule, projection)
+            .ExpectFixes(
+                PipelineAnalyzer.ProjectionRule,
+                projection,
+                PipelineCodeFixProvider.ExtractKey,
+                PipelineCodeFixProvider.BlockKey);
+
+        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).On(projection));
+        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).On(projection));
+    }
+
+    private static async Task ExpectClean(CodeFixChain<DefaultVerifier> chain)
+    {
+        await chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
     }
 }

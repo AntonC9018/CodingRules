@@ -1,5 +1,4 @@
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace CodingRules;
@@ -30,8 +29,9 @@ public sealed class PipelineRuntimeTests
                 }
             }
             """;
-        await Same(source, key, "CR0400");
+        await Same(source, key, PipelineAnalyzer.ProjectionRule);
     }
+
     [Theory]
     [InlineData(PipelineCodeFixProvider.ExtractKey)]
     [InlineData(PipelineCodeFixProvider.BlockKey)]
@@ -51,14 +51,16 @@ public sealed class PipelineRuntimeTests
                 } return string.Join("|",trace);}
             }
             """;
-        var document = PipelineTestFixture.Document(source);
-        var before = await StatementOperationTestFixture.Run(document);
-        for (var pass = 0; pass < 3 && (await PipelineTestFixture.Diagnostics(document)).Length != 0; pass++) document = await PipelineTestFixture.Fix(document, key);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
-        Assert.Equal(before, await StatementOperationTestFixture.Run(document));
-        Assert.Contains("overflow", before);
-        Assert.DoesNotContain("throw", before);
+        var outcome = await Fixes.Pipelines()
+            .WithSource(source)
+            .Fix(PipelineAnalyzer.ProjectionRule, key).OnEach()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+        Assert.Contains("overflow", outcome.OriginalOutput);
+        Assert.DoesNotContain("throw", outcome.OriginalOutput);
     }
+
     [Fact]
     public async Task BlockLambdasWithCheckedAndMutableCapturesAreAccepted()
     {
@@ -71,11 +73,12 @@ public sealed class PipelineRuntimeTests
               }}
             }
             """;
-        var document = PipelineTestFixture.Document(source);
-        await StatementOperationTestFixture.Compiles(document);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(document));
-        Assert.Equal("overflow", await StatementOperationTestFixture.Run(document));
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
+            .WithSource(source)
+            .ExpectOutput("overflow")
+            .RunAsync();
     }
+
     [Theory]
     [InlineData("ToDictionary")]
     [InlineData("ToLookup")]
@@ -92,23 +95,25 @@ public sealed class PipelineRuntimeTests
               public static string Run(){trace.Clear();try{var result=Source().METHOD(x=>Key(x),GetComparer());trace.Add("done");}catch(ArgumentException){trace.Add("duplicate");}return string.Join("|",trace);}
             }
             """;
-        await Same(source.Replace("METHOD", method), PipelineCodeFixProvider.SelectorsKey, "CR0402");
+        await Same(source.Replace("METHOD", method), PipelineCodeFixProvider.SelectorsKey, PipelineAnalyzer.SelectorsRule);
     }
+
     [Theory]
     [InlineData(PipelineCodeFixProvider.ExtractKey)]
     [InlineData(PipelineCodeFixProvider.BlockKey)]
     public async Task ImmutableArrayProjectionTiming(string key)
     {
         const string source = "using System;using System.Linq;using System.Collections.Generic;using System.Collections.Immutable;class C{static List<string> log=new();static int F(int x){log.Add(\"f\"+x);return x;}public static string Run(){log.Clear();var p=ImmutableArray.Create(1,2).Select(x=>F(F(F(x)))+1);log.Add(\"constructed\");foreach(var x in p)log.Add(x.ToString());return string.Join(\"|\",log);}}";
-        await Same(source,key,"CR0400");
+        await Same(source, key, PipelineAnalyzer.ProjectionRule);
     }
-    private static async Task Same(string source,string key,string id)
+
+    private static async Task Same(string source, string key, DiagnosticDescriptor rule)
     {
-        var document=PipelineTestFixture.Document(source);
-        var before=await StatementOperationTestFixture.Run(document);
-        Assert.Contains(await PipelineTestFixture.Diagnostics(document), diagnostic=>diagnostic.Id==id);
-        var changed=await PipelineTestFixture.Fix(document,key,id);
-        Assert.Empty(await PipelineTestFixture.Diagnostics(changed));
-        Assert.Equal(before,await StatementOperationTestFixture.Run(changed));
+        await Fixes.Pipelines()
+            .WithSource(source)
+            .Fix(rule, key).OnSingle()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

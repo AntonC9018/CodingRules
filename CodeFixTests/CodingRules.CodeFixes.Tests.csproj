@@ -1,5 +1,6 @@
 <Project Sdk="Anton.SourceGeneration.Sdk/1.1.2">
   <ItemGroup>
+    <Compile Include="../TestSupport/*.cs" Link="TestSupport/%(Filename)%(Extension)" />
     <Compile Remove="Consumers/**/*.cs" />
     <None Include="Consumers/CompoundPredicates/*.cs" Exclude="Consumers/CompoundPredicates/Program.cs"
           Link="CompoundPredicates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

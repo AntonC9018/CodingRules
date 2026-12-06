@@ -45,8 +45,7 @@ public sealed class ReviewedPropertyReturnTests
                 }
             }
             """;
-        await CodeFixTestBuilder.For<ExplicitReturnDecisionAnalyzer,
-                ExplicitReturnDecisionCodeFixProvider, DefaultVerifier>()
+        await Fixes.For<ExplicitReturnDecisionAnalyzer, ExplicitReturnDecisionCodeFixProvider>(Projects.CSharp12)
             .WithSource(source).WithFixedCode(expected).RunAsync();
     }
 }

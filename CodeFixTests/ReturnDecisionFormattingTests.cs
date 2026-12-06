@@ -1,6 +1,3 @@
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis.CSharp.Testing;
-using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -11,6 +8,7 @@ public sealed class ReturnDecisionFormattingTests
     [Fact]
     public async Task UsesConfiguredLineEndingOverExistingConvention()
     {
+        var check = TestSpan.Create("Check()");
         var testCode = string.Concat(
             "class C\r\n",
             "{\r\n",
@@ -20,7 +18,7 @@ public sealed class ReturnDecisionFormattingTests
             "    {\r\n",
             "        lock (new object())\r\n",
             "        {\r\n",
-            "            return {|CR0006:Check()|};\r\n",
+            "            return ", check, ";\r\n",
             "        }\r\n",
             "\r\n",
             "        return false;\r\n",
@@ -47,17 +45,12 @@ public sealed class ReturnDecisionFormattingTests
             "    }\r\n",
             "}\r\n");
 
-        var test = new CSharpCodeFixTest<
-            NestedReturnDecisionAnalyzer,
-            NestedReturnDecisionCodeFixProvider,
-            DefaultVerifier>
-        {
-            TestCode = testCode,
-            FixedCode = fixedCode,
-        };
-        test.TestState.AnalyzerConfigFiles.Add(("/.editorconfig", "root = true\n\n[*]\nend_of_line = lf\n"));
-
-        await test.RunAsync();
+        await Fixes.For<NestedReturnDecisionAnalyzer, NestedReturnDecisionCodeFixProvider>(Projects.CSharp12)
+            .WithEditorConfig("root = true\n\n[*]\nend_of_line = lf\n")
+            .WithSource(testCode)
+            .ExpectDiagnostic(NestedReturnDecisionAnalyzer.BooleanRule, check)
+            .WithFixedCode(fixedCode)
+            .RunAsync();
     }
 
     [Theory]
@@ -95,6 +88,7 @@ public sealed class ReturnDecisionFormattingTests
         string? setting,
         string generatedEndOfLine)
     {
+        var condition = TestSpan.Create("flag == true");
         var prefix = string.Concat(
             "class C", existingEndOfLine,
             "{", existingEndOfLine,
@@ -106,7 +100,7 @@ public sealed class ReturnDecisionFormattingTests
             str2: "}", str3: existingEndOfLine);
         var originalBlock = string.Concat(
             "        {", existingEndOfLine,
-            "            return {|CR0006:flag == true|};", existingEndOfLine,
+            "            return ", condition, ";", existingEndOfLine,
             "        }", existingEndOfLine);
         var fixedBlock = string.Concat(
             "        {", generatedEndOfLine,
@@ -119,18 +113,13 @@ public sealed class ReturnDecisionFormattingTests
             "        }", generatedEndOfLine);
         var testCode = string.Concat(str0: prefix, str1: originalBlock, str2: suffix);
         var fixedCode = string.Concat(str0: prefix, str1: fixedBlock, str2: suffix);
-        var test = new CSharpCodeFixTest<
-            NestedReturnDecisionAnalyzer,
-            NestedReturnDecisionCodeFixProvider,
-            DefaultVerifier>
-        {
-            TestCode = testCode,
-            FixedCode = fixedCode,
-        };
+        var test = Fixes.For<NestedReturnDecisionAnalyzer, NestedReturnDecisionCodeFixProvider>(Projects.CSharp12)
+            .WithSource(testCode)
+            .ExpectDiagnostic(NestedReturnDecisionAnalyzer.BooleanRule, condition)
+            .WithFixedCode(fixedCode);
         if (setting is not null)
         {
-            var editorConfig = $"root = true\n\n[*]\nend_of_line = {setting}\n";
-            test.TestState.AnalyzerConfigFiles.Add(("/.editorconfig", editorConfig));
+            test = test.WithEditorConfig($"root = true\n\n[*]\nend_of_line = {setting}\n");
         }
 
         await test.RunAsync();

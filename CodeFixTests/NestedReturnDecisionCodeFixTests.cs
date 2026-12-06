@@ -1072,9 +1072,6 @@ public sealed class NestedReturnDecisionCodeFixTests
         NestedReturnDecisionCodeFixProvider,
         DefaultVerifier> Builder()
     {
-        return CodeFixTestBuilder.For<
-            NestedReturnDecisionAnalyzer,
-            NestedReturnDecisionCodeFixProvider,
-            DefaultVerifier>();
+        return Fixes.For<NestedReturnDecisionAnalyzer, NestedReturnDecisionCodeFixProvider>(Projects.CSharp12);
     }
 }

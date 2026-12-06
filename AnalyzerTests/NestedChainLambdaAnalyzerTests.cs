@@ -1,28 +1,23 @@
-using System.Collections.Immutable;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
 public sealed class NestedChainLambdaAnalyzerTests
 {
-    private static readonly ImmutableArray<MetadataReference> References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-        .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToImmutableArray<MetadataReference>();
-
     [Theory]
-    [InlineData("rows.Select(row => row.Where(cell => cell > 0).Count())", "row =>")]
-    [InlineData("rows.Select(row => Apply(row, cell => cell + 1))", "row =>")]
-    [InlineData("rows.Where(row => row.Length > 0).Select(row => row.Select(cell => cell.ToString()))", "row => row.Select")]
-    [InlineData("rows.Select(row => rows.Select(other => other.Select(cell => cell)))", "row =>")]
-    public async Task ChainLambdaWithAnotherLambdaInItsExpressionBodyIsReported(string expression, string anchor)
+    [InlineData("rows.Select(row => row.Where(cell => cell > 0).Count())", "row => row.Where(cell => cell > 0).Count()")]
+    [InlineData("rows.Select(row => Apply(row, cell => cell + 1))", "row => Apply(row, cell => cell + 1)")]
+    [InlineData("rows.Where(row => row.Length > 0).Select(row => row.Select(cell => cell.ToString()))", "row => row.Select(cell => cell.ToString())")]
+    [InlineData("rows.Select(row => rows.Select(other => other.Select(cell => cell)))", "row => rows.Select(other => other.Select(cell => cell))")]
+    public async Task ChainLambdaWithAnotherLambdaInItsExpressionBodyIsReported(string expression, string reported)
     {
-        var source = Source(expression);
-        var diagnostic = Assert.Single(await Analyze(source));
-        Assert.Equal(DiagnosticIds.NestedChainLambda, diagnostic.Id);
-        Assert.Equal(source.IndexOf(anchor, StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start);
-        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        var lambda = TestSpan.Create(reported);
+
+        await Analyzers.For<NestedChainLambdaAnalyzer>()
+            .WithSource(Source(expression).Mark(lambda))
+            .ExpectDiagnostic(NestedChainLambdaAnalyzer.Rule, lambda)
+            .RunAsync();
     }
 
     [Theory]
@@ -35,28 +30,23 @@ public sealed class NestedChainLambdaAnalyzerTests
     [InlineData("rows.Select<int[], Func<int, int>>(row => (cell => cell + row.Length))")]
     public async Task FlatChainsBlocksPredicateNestingAndPlainCallsAreAccepted(string expression)
     {
-        Assert.Empty(await Analyze(Source(expression)));
+        await Analyzers.For<NestedChainLambdaAnalyzer>()
+            .WithSource(Source(expression))
+            .RunAsync();
     }
 
-    private static string Source(string expression) => """
-        using System;
-        using System.Linq;
-        static class C
-        {
-            static T Apply<T>(T value, Func<T, T> change) => value;
-            static int[] Apply(int[] value, Func<int, int> change) => value;
-            static int Count(int[] row) => row.Length;
-            static object M(int[][] rows) => EXPRESSION;
-        }
-        """.Replace("EXPRESSION", expression);
-
-    private static async Task<ImmutableArray<Diagnostic>> Analyze(string source)
+    private static string Source(string expression)
     {
-        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp12), path: "Test.cs");
-        var compilation = CSharpCompilation.Create("NestedChainLambdaTests", [tree], References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        Assert.Empty(compilation.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error));
-        return await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new NestedChainLambdaAnalyzer()))
-            .GetAnalyzerDiagnosticsAsync();
+        return """
+            using System;
+            using System.Linq;
+            static class C
+            {
+                static T Apply<T>(T value, Func<T, T> change) => value;
+                static int[] Apply(int[] value, Func<int, int> change) => value;
+                static int Count(int[] row) => row.Length;
+                static object M(int[][] rows) => EXPRESSION;
+            }
+            """.Replace("EXPRESSION", expression);
     }
 }

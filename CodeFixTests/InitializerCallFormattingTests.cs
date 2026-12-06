@@ -636,8 +636,17 @@ public sealed partial class FormattingReuseTests
         var originalRoot = await Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
             originalSource, (Microsoft.CodeAnalysis.CSharp.CSharpParseOptions)changed.Project.ParseOptions!).GetRootAsync();
         var before = originalRoot.DescendantTokens().Select(token => (token.RawKind, token.Text));
-        var after = (await changed.GetSyntaxRootAsync())!.DescendantTokens().Select(token => (token.RawKind, token.Text));
+        var formatted = await Formatter.FormatAsync(changed);
+        var formattedText = (await formatted.GetTextAsync()).ToString();
+        var after = (await formatted.GetSyntaxRootAsync())!.DescendantTokens().Select(token => (token.RawKind, token.Text));
         Assert.Equal(before, after);
+
+        await Analyzers.For<InitializerCallLayoutAnalyzer>(Projects.Preview)
+            .WithSource(formattedText)
+            .RunAsync();
+
+        var repeated = await Formatter.FormatAsync(formatted);
+        Assert.Equal(formattedText, (await repeated.GetTextAsync()).ToString());
     }
 
     private static async Task AssertStableLayout(Document original, Document changed)

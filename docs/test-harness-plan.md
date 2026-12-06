@@ -1,8 +1,8 @@
 # Test harness plan
 
-Replace the seven `*TestFixture.cs` files and ~20 private test helpers with the
-`Anton.SourceGeneration.RoslynTesting` builders, extended upstream. Technical notes are in
-the appendix.
+Replace most of the seven `*TestFixture.cs` files and ~20 private test helpers with the
+`Anton.SourceGeneration.RoslynTesting` builders, extended upstream. Reviewed with working prototypes
+on 2026-12-06; technical notes are in the appendix.
 
 ## What tests will look like
 
@@ -70,7 +70,10 @@ await test
 - **`Fix` copies.** It leaves `test` unchanged, so both chains start from the original source.
 - **`Fix(rule)` or `Fix(rule, key)`.** The key selects the lightbulb option. It is required when the
   rule offers more than one.
-- **`On(a, b)`** fixes those spans one after another. **`OnAll()`** runs Fix All.
+- **`On(a, b)`** fixes those spans one after another. **`OnAll(scope)`** runs Fix All.
+- **`OnSingle()`** fixes the only finding of the rule and fails if there are several. It is for
+  theories that receive their source as a plain string, so there is no span to name.
+- **`ExpectNoFix(rule, span)`** checks that a finding offers no fix.
 - **`Expect…` applies to the code at that point in the chain.** Expected diagnostics must match
   exactly. `ExpectDiagnostic(rule)` without a span is for findings that a fix creates in new code.
 - **Nothing is asserted implicitly after a fix.** A step without `Expect…` calls is not checked, and
@@ -78,7 +81,11 @@ await test
 - **Nothing runs before `RunAsync`.** It returns the outcome: final text, remaining diagnostics,
   compiler errors and program output.
 - **Spans follow the code.** An edit inside a span resizes it. If a fix replaces the span or crosses
-  its edge, using it again fails the test.
+  its edge, using it again fails the test. In the demo, running `ExtractKey` first would lose
+  `selectors`, because that fix turns the expression body into a block.
+
+The original's final check also runs four other analyzers. The migrated test keeps that with
+`WithAdditionalAnalyzers`; the demo omits it, because CR0300 must then be expected along the way.
 
 ### A fix keeps runtime behaviour
 
@@ -92,6 +99,7 @@ for (var pass = 0; pass < 3 && (await PipelineTestFixture.Diagnostics(document))
 Assert.Empty(await PipelineTestFixture.Diagnostics(document));
 Assert.Equal(before, await StatementOperationTestFixture.Run(document));
 Assert.Contains("overflow", before);
+Assert.DoesNotContain("throw", before);
 ```
 
 After:
@@ -104,6 +112,7 @@ var outcome = await test
     .RunAsync();
 
 Assert.Contains("overflow", outcome.OriginalOutput);
+Assert.DoesNotContain("throw", outcome.OriginalOutput);
 ```
 
 ### Pinned output
@@ -116,10 +125,11 @@ await Fixes.InlineConditions()
     .WithSource(TestCode.Create($$"""
         class C
         {
-            bool M(bool a, bool b, bool c) => {{InterpolateDiagnostic("a && b || c", InlineConditionAnalyzer.MixedRule)}};
+            bool M(bool a, bool b, bool c, bool d)
+                => {{InterpolateDiagnostic("a && b && c && d", InlineConditionAnalyzer.ExcessRule)}};
         }
         """))
-    .WithFixedCode(Expected.Read("InlineCondition.Fixed.cs.txt"), InlineConditionCodeFixProvider.ExpandKey)
+    .WithFixedCode(expected, InlineConditionCodeFixProvider.ExpandKey)
     .RunAsync();
 ```
 
@@ -145,9 +155,13 @@ public sealed class TupleDataAnalyzerTests : AnalyzerPolicyTests<TupleDataAnalyz
 {
     protected override DiagnosticDescriptor Rule => TupleDataAnalyzer.Rule;
 
-    // One declaration with exactly one finding.
-    protected override TestCode Finding(string typeName) => TestCode.Create(
-        $"class {typeName} {{ {InterpolateDiagnostic("(int, int)", TupleDataAnalyzer.Rule)} M() => default; }}");
+    // One declaration with exactly one finding. The base class decides whether to expect it.
+    protected override PolicyFinding Finding(string typeName)
+    {
+        var reported = TestSpan.Create("(int, int)");
+        var declaration = TestSpan.Create($"class {typeName} {{ {reported} M() => default; }}");
+        return new(declaration, reported);
+    }
 
     // Feature-specific tests only.
 }
@@ -160,24 +174,41 @@ severity, honours scoped `#pragma` and `[SuppressMessage]` without hiding a neig
 
 - **Upstream (RoslynTesting 1.1.0):** `RoslynTestProject` and public builder constructors;
   `TestSpan`, with span overloads of `InterpolateDiagnostic` and `ExpectDiagnostic`; the
-  `Fix` / `On` / `OnAll` chain with its `Expect…` methods and `CodeFixOutcome`; a key on
-  `WithFixedCode`; `WithAdditionalSource`, `WithAdditionalAnalyzers`, `WithAdditionalCodeFixes`.
+  immutable fix chain with its `Expect…` methods and `CodeFixOutcome`; a key on `WithFixedCode`;
+  `ExpectDiagnostics`; `WithEditorConfig`, `WithAdditionalSource`, `WithAdditionalAnalyzers`,
+  `WithAdditionalCodeFixes`.
 - **CodingRules (`TestSupport/`):** `Fixes` / `Analyzers` / `Projects` presets, `ConsumerFixture`,
-  `Expected`, `FindingMarkers`, `AnalyzerPolicyTests<TAnalyzer>`.
+  `Expected`, `FindingMarkers`, `AnalyzerPolicyTests<TAnalyzer>`. It is source linked into both
+  test projects; `Fixes` is only in `CodeFixTests`.
+- **Left as they are:** cancellation, cached actions, multi-project Fix All, loops over findings
+  not known in advance, and tests that inspect the syntax tree. The helpers these need stay.
 
 ## Steps
 
 1. Move CodingRules to the published SDK 1.1.1 and drop the manual Pkcs references.
-2. Prototype span tracking on real fixes. The chain depends on it, and it is untested.
-3. Implement the upstream additions with tests; pack RoslynTesting `1.1.0-local.N` into
-   `artifacts/local-feed`.
-4. Pilot: Pipeline tests, one pinned test, one consumer fixture, TupleData and SealConcreteClass.
-   Show the migrated code before continuing.
+2. Implement the upstream additions with tests; pack RoslynTesting `1.1.0-local.N` into
+   `artifacts/local-feed` and select it with `AntonRoslynTestingVersion`.
+3. Pilot: Pipeline tests, one pinned test, one consumer fixture, TupleData and SealConcreteClass.
+   Show the migrated code before continuing. The pilot stays local, because the feed is gitignored
+   and CI can't restore from it.
+4. Release upstream (RoslynTesting 1.1.0, SDK 1.1.2) and switch to the published packages.
 5. Migrate the remaining families, one commit each.
-6. Release upstream (RoslynTesting 1.1.0, SDK 1.1.2) and switch to the published packages.
 
 ## Appendix: validated technical notes
 
+- Span tracking: take `Document.GetTextChangesAsync(previous)`. An edit before the span shifts it,
+  one after is ignored, one strictly inside resizes it, and any other loses it. Over 272 real fixes
+  (611 span checks), no span ended up in the wrong place. `SourceText.GetTextChanges` doesn't work:
+  some fixes replace the whole text, which loses every span.
+- Points after a fix use `CompilerDiagnostics.None`; otherwise matching diagnostics also asserts
+  that the code compiles.
+- Microsoft testing ignores a configured `severity = error`. Removing the `ReportDiagnostic.Default`
+  entries in an `ApplyCompilationOptions` override fixes it.
+- CR1300 reports an additional location, so span and comment expectations ignore additional
+  locations. TupleData's bare `// CR0900` comments match by line only.
+- Spans and `InterpolateDiagnostic` share one marker counter across all files of a test. A repeated
+  number throws.
+- `$$"""` sources can't contain `}}`, which the minified tests use; those sources get reformatted.
 - Offline references: `new ReferenceAssemblies("net10.0")` with the host's trusted platform
   assemblies in `TestState.AdditionalReferences`. The current default downloads the .NET 8
   reference pack.

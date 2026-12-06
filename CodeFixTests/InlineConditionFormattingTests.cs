@@ -1,6 +1,5 @@
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis.CSharp.Testing;
-using Microsoft.CodeAnalysis.Testing;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -10,13 +9,8 @@ public sealed class InlineConditionFormattingTests
     [Fact]
     public async Task PreferredFunctionHasPinnedLinearGuardOutput()
     {
-        var source = """
-            class C
-            {
-                bool M(bool a, bool b, bool c, bool d) => {|CR0201:a && b && c && d|};
-            }
-            """;
-        var expected = """
+        var condition = TestSpan.Create("a && b && c && d");
+        const string expected = """
             class C
             {
                 bool M(bool a, bool b, bool c, bool d)
@@ -45,25 +39,24 @@ public sealed class InlineConditionFormattingTests
                 }
             }
             """;
-        var test = new CSharpCodeFixTest<InlineConditionAnalyzer, InlineConditionCodeFixProvider, DefaultVerifier>
-        {
-            TestCode = source,
-            FixedCode = expected,
-            CodeActionEquivalenceKey = InlineConditionCodeFixProvider.ExtractKey,
-        };
-        await test.RunAsync();
+
+        await Fixes.InlineConditions()
+            .WithSource($$"""
+                class C
+                {
+                    bool M(bool a, bool b, bool c, bool d) => {{condition}};
+                }
+                """)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .WithFixedCode(expected, InlineConditionCodeFixProvider.ExtractKey)
+            .RunAsync();
     }
 
     [Fact]
     public async Task DirectExpansionHasPinnedLiteralReturns()
     {
-        var source = """
-            class C
-            {
-                bool M(bool a, bool b, bool c, bool d) => {|CR0201:a && b && c && d|};
-            }
-            """;
-        var expected = """
+        var condition = TestSpan.Create("a && b && c && d");
+        const string expected = """
             class C
             {
                 bool M(bool a, bool b, bool c, bool d)
@@ -88,13 +81,17 @@ public sealed class InlineConditionFormattingTests
                 }
             }
             """;
-        var test = new CSharpCodeFixTest<InlineConditionAnalyzer, InlineConditionCodeFixProvider, DefaultVerifier>
-        {
-            TestCode = source,
-            FixedCode = expected,
-            CodeActionEquivalenceKey = InlineConditionCodeFixProvider.ExpandKey,
-        };
-        await test.RunAsync();
+
+        await Fixes.InlineConditions()
+            .WithSource($$"""
+                class C
+                {
+                    bool M(bool a, bool b, bool c, bool d) => {{condition}};
+                }
+                """)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .WithFixedCode(expected, InlineConditionCodeFixProvider.ExpandKey)
+            .RunAsync();
     }
 
     [Theory]
@@ -102,14 +99,25 @@ public sealed class InlineConditionFormattingTests
     [InlineData(InlineConditionCodeFixProvider.ExpandKey)]
     public async Task GeneratedCodeUsesConfiguredTabsBracesAndLf(string key)
     {
-        var source = "class C\r\n{\r\n    bool M(bool a, bool b, bool c, bool d) => a && b && c && d;\r\n}\r\n";
-        var config = "root = true\n[*]\nindent_style = tab\nindent_size = 4\nend_of_line = lf\ncsharp_new_line_before_open_brace = none\n";
-        var document = InlineConditionTestFixture.Document(source, config);
-        var changed = await InlineConditionTestFixture.Fix(document, key);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("\t\tif (!a) {\n", text);
-        await InlineConditionTestFixture.Compiles(changed);
-        var method = (await changed.GetSyntaxRootAsync())!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().First();
+        var condition = TestSpan.Create("a && b && c && d");
+        var source = $"class C\r\n{{\r\n    bool M(bool a, bool b, bool c, bool d) => {condition};\r\n}}\r\n";
+        const string config = "root = true\n[*]\nindent_style = tab\nindent_size = 4\nend_of_line = lf\ncsharp_new_line_before_open_brace = none\n";
+        var outcome = await Fixes.InlineConditions()
+            .WithEditorConfig(config)
+            .WithSource(source)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.ExcessRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey,
+                InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.ExcessRule, key).On(condition)
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains("\t\tif (!a) {\n", outcome.Text);
+        var root = await outcome.Document.GetSyntaxRootAsync();
+        var method = root!.DescendantNodes().OfType<MethodDeclarationSyntax>().First();
         Assert.DoesNotContain("\r\n", method.ToFullString());
     }
 }

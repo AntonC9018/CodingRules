@@ -1,5 +1,5 @@
-using System.Collections.Generic;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -52,15 +52,10 @@ public sealed class InlineConditionRuntimeTests
     [MemberData(nameof(EvaluationSites))]
     public async Task FixRetainsObservableHostTrace(string source, bool both)
     {
-        var document = InlineConditionTestFixture.Document(source);
-        var before = await InlineConditionTestFixture.Run(document);
-        foreach (var key in both ? new[] { InlineConditionCodeFixProvider.ExtractKey, InlineConditionCodeFixProvider.ExpandKey }
-            : new[] { InlineConditionCodeFixProvider.ExtractKey })
-        {
-            var changed = await InlineConditionTestFixture.Fix(document, key);
-            Assert.Equal(before, await InlineConditionTestFixture.Run(changed));
-            Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
-        }
+        var rule = source.Contains("count++", StringComparison.Ordinal)
+            ? InlineConditionAnalyzer.OperationsRule
+            : InlineConditionAnalyzer.ExcessRule;
+        await VerifyObservableFix(source, rule, span: null, both);
     }
 
     [Theory]
@@ -72,6 +67,7 @@ public sealed class InlineConditionRuntimeTests
     [InlineData(true, true, false, true)]
     public async Task MixedTreePreservesGroupingShortCircuitAndExceptions(bool a, bool b, bool c, bool throwing)
     {
+        var condition = TestSpan.Create("(A() && B()) || D()");
         var source = $$"""
             public class C
             {
@@ -81,28 +77,34 @@ public sealed class InlineConditionRuntimeTests
                 static bool D() { trace += "D"; return {{c.ToString().ToLowerInvariant()}}; }
                 public static string Run()
                 {
-                    try { if ((A() && B()) || D()) trace += "true"; else trace += "false"; }
+                    try { if ({{condition}}) trace += "true"; else trace += "false"; }
                     catch { trace += "throw"; }
                     return trace;
                 }
             }
             """;
-        await FixRetainsObservableHostTrace(source, both: false);
+        await VerifyObservableFix(source, InlineConditionAnalyzer.MixedRule, condition, both: false);
     }
 
     [Fact]
     public async Task LeadingMutationIsHoistedBeforeItsIf()
     {
-        var source = "public class C { public static string Run() { int count = 0; bool ready = true; if (++count > 0 && ready) count += 10; return count.ToString(); } }";
-        var document = InlineConditionTestFixture.Document(source);
-        var before = await InlineConditionTestFixture.Run(document);
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExpandKey);
-        Assert.Equal(before, await InlineConditionTestFixture.Run(changed));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("++count;", text);
-        Assert.Contains("if (count > 0 && ready)", text);
-        Assert.DoesNotContain("TODO_", text);
+        var condition = TestSpan.Create("++count > 0 && ready");
+        var source = "public class C { public static string Run() { int count = 0; bool ready = true; if ("
+            + condition + ") count += 10; return count.ToString(); } }";
+        var outcome = await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .ExpectFixes(InlineConditionAnalyzer.OperationsRule, condition, InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(condition)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Contains("++count;", outcome.Text);
+        Assert.Contains("if (count > 0 && ready)", outcome.Text);
+        Assert.DoesNotContain("TODO_", outcome.Text);
     }
 
     [Theory]
@@ -111,8 +113,10 @@ public sealed class InlineConditionRuntimeTests
     [InlineData("new byte[] { 0xEF, 0xBB, 0xBF }")]
     public async Task BomReadsOnlyAvailableBytes(string bytes)
     {
-        var source = "public class C { public static string Run() { var bytes = " + bytes + "; var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF; return hasBom.ToString(); } }";
-        await FixRetainsObservableHostTrace(source, both: false);
+        var condition = TestSpan.Create("bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF");
+        var source = "public class C { public static string Run() { var bytes = " + bytes + "; var hasBom = "
+            + condition + "; return hasBom.ToString(); } }";
+        await VerifyObservableFix(source, InlineConditionAnalyzer.ExcessRule, condition, both: false);
     }
 
     [Theory]
@@ -122,14 +126,18 @@ public sealed class InlineConditionRuntimeTests
     [InlineData("bool P { get; } = A() && B() && D();", "new C().P")]
     public async Task MemberInitializationRetainsDeclarationOrder(string member, string read)
     {
-        var source = "public class C { static string trace = \"\"; static bool Log(string name) { trace += name; return true; } static bool A()=>Log(\"A\"); static bool B()=>Log(\"B\"); static bool D()=>Log(\"D\"); static bool Before = Log(\"before\"); " + member + " static bool After = Log(\"after\"); public static string Run() { var value = " + read + "; return trace + value; } }";
-        await FixRetainsObservableHostTrace(source, both: false);
+        var condition = TestSpan.Create("A() && B() && D()");
+        var source = "public class C { static string trace = \"\"; static bool Log(string name) { trace += name; return true; } static bool A()=>Log(\"A\"); static bool B()=>Log(\"B\"); static bool D()=>Log(\"D\"); static bool Before = Log(\"before\"); "
+            + member.Mark(condition) + " static bool After = Log(\"after\"); public static string Run() { var value = "
+            + read + "; return trace + value; } }";
+        await VerifyObservableFix(source, InlineConditionAnalyzer.ExcessRule, condition, both: false);
     }
 
     [Fact]
     public async Task ArgumentExpansionRetainsReceiverConversionAndOperandOrder()
     {
-        var source = """
+        var condition = TestSpan.Create("A() && B() && D()");
+        var source = $$"""
             public class C
             {
                 static string trace = "";
@@ -142,10 +150,10 @@ public sealed class InlineConditionRuntimeTests
                 static bool B() { trace += "B"; return false; }
                 static bool D() { trace += "D"; return true; }
                 void Use(Box earlier, bool flag, int later) { trace += "use"; }
-                public static string Run() { Receiver().Use(Earlier(), A() && B() && D(), Later()); return trace; }
+                public static string Run() { Receiver().Use(Earlier(), {{condition}}, Later()); return trace; }
             }
             """;
-        await FixRetainsObservableHostTrace(source, both: false);
+        await VerifyObservableFix(source, InlineConditionAnalyzer.ExcessRule, condition, both: false);
     }
 
     [Theory]
@@ -153,8 +161,37 @@ public sealed class InlineConditionRuntimeTests
     [InlineData("unchecked")]
     public async Task HelperRetainsLexicalOverflowContext(string context)
     {
-        var source = "public class C { public static string Run() { int value = int.MaxValue; bool a = true, b = true; try { " + context
-            + " { if (value + 1 > 0 && a && b && a) return \"true\"; } } catch(System.OverflowException) { return \"overflow\"; } return \"false\"; } }";
-        await FixRetainsObservableHostTrace(source, both: false);
+        var condition = TestSpan.Create("value + 1 > 0 && a && b && a");
+        var source = "public class C { public static string Run() { int value = int.MaxValue; bool a = true, b = true; try { "
+            + context + " { if(" + condition + ") return \"true\"; } } catch(System.OverflowException) { return \"overflow\"; } return \"false\"; } }";
+        await VerifyObservableFix(source, InlineConditionAnalyzer.ExcessRule, condition, both: false);
+    }
+
+    private static async Task VerifyObservableFix(
+        string source,
+        DiagnosticDescriptor rule,
+        TestSpan? span,
+        bool both)
+    {
+        string[] expectedFixes = both
+            ? [InlineConditionCodeFixProvider.ExtractKey, InlineConditionCodeFixProvider.ExpandKey]
+            : [InlineConditionCodeFixProvider.ExtractKey];
+
+        var builder = Fixes.InlineConditions().WithSource(source);
+        var test = (span is null
+            ? builder.ExpectDiagnostic(rule)
+            : builder.ExpectDiagnostic(rule, span))
+            .ExpectFixes(rule, span, expectedFixes);
+
+        foreach (var key in expectedFixes)
+        {
+            var selection = test.Fix(rule, key);
+            var chain = span is null ? selection.OnSingle() : selection.On(span);
+            await chain
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .ExpectSameOutput()
+                .RunAsync();
+        }
     }
 }

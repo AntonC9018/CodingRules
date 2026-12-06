@@ -1,6 +1,4 @@
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -62,28 +60,40 @@ public sealed class InlineConditionHostTests
     [MemberData(nameof(Hosts))]
     public async Task EveryAcceptedHostHasCompilingLinearFix(string source, bool both)
     {
-        var document = InlineConditionTestFixture.Document(source);
-        var diagnostic = Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        Assert.Equal(DiagnosticIds.ExcessConditionChecks, diagnostic.Id);
+        string[] expectedFixes = both
+            ? [InlineConditionCodeFixProvider.ExtractKey, InlineConditionCodeFixProvider.ExpandKey]
+            : [InlineConditionCodeFixProvider.ExtractKey];
+
+        var test = Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule)
+            .ExpectFixes(InlineConditionAnalyzer.ExcessRule, span: null, expectedFixes);
+
+        var original = await test.RunAsync();
+        var diagnostic = Assert.Single(original.Diagnostics);
         Assert.Contains("&&", source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
-        var negative = source.Remove(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
+
+        var negative = source
+            .Remove(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
             .Insert(diagnostic.Location.SourceSpan.Start, "true");
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(negative)));
-        var actions = await InlineConditionTestFixture.Actions(document, diagnostic);
-        Assert.Equal(both ? 2 : 1, actions.Count);
-        Assert.Equal(InlineConditionCodeFixProvider.ExtractKey, actions[0].EquivalenceKey);
-        foreach (var action in actions)
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithSource(negative)
+            .RunAsync();
+
+        foreach (var key in expectedFixes)
         {
-            var changed = await InlineConditionTestFixture.Fix(document, action.EquivalenceKey!);
-            await InlineConditionTestFixture.Compiles(changed);
-            Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
-            var text = (await changed.GetTextAsync()).ToString();
-            Assert.DoesNotContain("A() && B() && D()", text);
-            Assert.DoesNotContain("var ok;", text);
-            Assert.Contains("if (", text);
-            if (source.Contains("static ()"))
+            var outcome = await test
+                .Fix(InlineConditionAnalyzer.ExcessRule, key).OnSingle()
+                .ExpectCompiles()
+                .ExpectNoDiagnostics()
+                .RunAsync();
+
+            Assert.DoesNotContain("A() && B() && D()", outcome.Text);
+            Assert.DoesNotContain("var ok;", outcome.Text);
+            Assert.Contains("if (", outcome.Text);
+            if (source.Contains("static ()", StringComparison.Ordinal))
             {
-                Assert.Contains("static ()", text);
+                Assert.Contains("static ()", outcome.Text);
             }
         }
     }

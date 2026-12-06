@@ -1,39 +1,53 @@
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
 
 public sealed class InlineConditionRegressionTests
 {
-    [Xunit.Fact]
-    public async System.Threading.Tasks.Task MixedPredicateExtractionHasNoMutableDecisionScratch()
+    [Fact]
+    public async Task MixedPredicateExtractionHasNoMutableDecisionScratch()
     {
-        var document = InlineConditionTestFixture.Document("class C { bool M(bool a,bool b,bool c,bool d) { return (a || b) && (c || d); } }");
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey);
-        await InlineConditionTestFixture.Compiles(changed);
-        var text = (await changed.GetTextAsync()).ToString();
-        Xunit.Assert.DoesNotContain("bool conditionResult;", text);
-        Xunit.Assert.DoesNotContain("else", text);
+        var condition = TestSpan.Create("(a || b) && (c || d)");
+        var outcome = await Fixes.InlineConditions()
+            .WithSource("class C { bool M(bool a,bool b,bool c,bool d) { return " + condition + "; } }")
+            .ExpectDiagnostic(InlineConditionAnalyzer.MixedRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.MixedRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey,
+                InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.MixedRule, InlineConditionCodeFixProvider.ExtractKey).On(condition)
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.DoesNotContain("bool conditionResult;", outcome.Text);
+        Assert.DoesNotContain("else", outcome.Text);
     }
 
     [Fact]
     public async Task BuiltInNegationUsesDirectGuardsAndInverseEquality()
     {
-        var document = InlineConditionTestFixture.Document("class C { enum Exit { Success, Cancelled, Other } bool M(bool effects, bool ready, Exit exit) { return effects && ready && exit != Exit.Success && exit != Exit.Cancelled; } }");
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey);
-        await InlineConditionTestFixture.Compiles(changed);
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains("if (!effects)", text);
-        Assert.Contains("if (!ready)", text);
-        Assert.Contains("if (exit == Exit.Success)", text);
-        Assert.Contains("if (exit == Exit.Cancelled)", text);
-        Assert.DoesNotContain("!(", text);
+        var condition = TestSpan.Create("effects && ready && exit != Exit.Success && exit != Exit.Cancelled");
+        var outcome = await Fixes.InlineConditions()
+            .WithSource("class C { enum Exit { Success, Cancelled, Other } bool M(bool effects, bool ready, Exit exit) { return " + condition + "; } }")
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.ExcessRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey,
+                InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.ExcessRule, InlineConditionCodeFixProvider.ExtractKey).On(condition)
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains("if (!effects)", outcome.Text);
+        Assert.Contains("if (!ready)", outcome.Text);
+        Assert.Contains("if (exit == Exit.Success)", outcome.Text);
+        Assert.Contains("if (exit == Exit.Cancelled)", outcome.Text);
+        Assert.DoesNotContain("!(", outcome.Text);
     }
 
     [Theory]
@@ -55,14 +69,24 @@ public sealed class InlineConditionRegressionTests
     [InlineData(15)]
     public async Task MixedPredicateKeepsEveryOutcomeAndLazyCallTrace(int bits)
     {
+        var condition = TestSpan.Create("(Read(0) || Read(1)) && (Read(2) || Read(3))");
         var source = "public class C { static string trace=\"\"; static bool Read(int bit) { trace += bit; return (" + bits
-            + " & (1 << bit)) != 0; } static bool Match() { return (Read(0) || Read(1)) && (Read(2) || Read(3)); } public static string Run() { var value=Match(); return trace + value; } }";
-        var document = InlineConditionTestFixture.Document(source);
-        var before = await InlineConditionTestFixture.Run(document);
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey);
-        await InlineConditionTestFixture.Compiles(changed);
-        Assert.Equal(before, await InlineConditionTestFixture.Run(changed));
-        Assert.DoesNotContain("bool conditionResult;", (await changed.GetTextAsync()).ToString());
+            + " & (1 << bit)) != 0; } static bool Match() { return " + condition
+            + "; } public static string Run() { var value=Match(); return trace + value; } }";
+        var outcome = await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectDiagnostic(InlineConditionAnalyzer.MixedRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.MixedRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey,
+                InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.MixedRule, InlineConditionCodeFixProvider.ExtractKey).On(condition)
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.DoesNotContain("bool conditionResult;", outcome.Text);
     }
 
     [Theory]
@@ -74,10 +98,11 @@ public sealed class InlineConditionRegressionTests
     [InlineData("(A() ? int.Parse(\"1\") : 0) > 0", true)]
     public async Task NestedLazyProducerPreservesRuntimeAfterSaving(string condition, bool a)
     {
+        var conditionSpan = TestSpan.Create(condition);
         var source = "public class C { static string trace = \"\"; static bool A() { trace += \"A\"; return "
-            + a.ToString().ToLowerInvariant() + "; } public static string Run() { bool result = " + condition
+            + a.ToString().ToLowerInvariant() + "; } public static string Run() { bool result = " + conditionSpan
             + "; return trace + result; } }";
-        await AssertSavedFixes(source, both: false);
+        await AssertSavedFix(source, InlineConditionAnalyzer.OperationsRule, conditionSpan, InlineConditionCodeFixProvider.ExtractKey);
     }
 
     [Theory]
@@ -90,8 +115,9 @@ public sealed class InlineConditionRegressionTests
             + "; try { checked { bool result = (a && ++n > 0) == true; return result.ToString() + n; } } catch(System.OverflowException) { return \"overflow\"; } } }";
         // Extraction cannot move the write and expansion never introduces a result
         // variable, so the analyzer reports nothing it could not fix.
-        var document = InlineConditionTestFixture.Document(source);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -101,10 +127,11 @@ public sealed class InlineConditionRegressionTests
     {
         var array = condition.Contains("[0,") ? "new int[,] {{1}}" : "new [] {1}";
         var type = condition.Contains("[0,") ? "int[,]" : "int[]";
+        var conditionSpan = TestSpan.Create(condition.Replace("items", "Items()"));
         var source = "public class C { static string trace = \"\"; static " + type + " Items() { trace += \"receiver\"; return "
             + array + "; } static string Read() { trace += \"index\"; return \"0\"; } public static string Run() { bool result = "
-            + condition.Replace("items", "Items()") + "; return trace + result; } }";
-        await AssertSavedFixes(source, both: false);
+            + conditionSpan + "; return trace + result; } }";
+        await AssertSavedFix(source, InlineConditionAnalyzer.OperationsRule, conditionSpan, InlineConditionCodeFixProvider.ExtractKey);
     }
 
     [Theory]
@@ -112,22 +139,22 @@ public sealed class InlineConditionRegressionTests
     [InlineData("text is not null && a && b && text.Length > 0", "text")]
     public async Task FlowExpansionLowersTheWholeSelectedRoot(string condition, string outcome)
     {
+        var conditionSpan = TestSpan.Create(condition);
         var source = "public class C { public static string Run() { string? text=\"x\"; bool a=true,b=false; if ("
-            + condition + ") return " + outcome + "; return \"none\"; } }";
-        var document = InlineConditionTestFixture.Document(source);
-        var action = Assert.Single(await InlineConditionTestFixture.Actions(document,
-            Assert.Single(await InlineConditionTestFixture.Diagnostics(document))));
-        Assert.Equal(InlineConditionCodeFixProvider.ExpandKey, action.EquivalenceKey);
-        await AssertSavedFixes(source, both: false, key: action.EquivalenceKey!);
+            + conditionSpan + ") return " + outcome + "; return \"none\"; } }";
+        var rule = condition.Contains("int.TryParse", StringComparison.Ordinal)
+            ? InlineConditionAnalyzer.OperationsRule
+            : InlineConditionAnalyzer.ExcessRule;
+        await AssertSavedFix(source, rule, conditionSpan, InlineConditionCodeFixProvider.ExpandKey);
     }
 
     [Fact]
     public async Task NestedArgumentCannotUseAnOuterNullableFlowPlan()
     {
-        var source = "class C { static bool Use(bool value)=>value; string M(string? text) { if (text is not null && Use(text.Length > 0 && true && true)) return text; return \"none\"; } }";
-        var document = InlineConditionTestFixture.Document(source);
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        const string source = "class C { static bool Use(bool value)=>value; string M(string? text) { if (text is not null && Use(text.Length > 0 && true && true)) return text; return \"none\"; } }";
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -137,13 +164,10 @@ public sealed class InlineConditionRegressionTests
     [InlineData("bool P { get; } = Use(A() && B() && D());", "new C().P")]
     public async Task NestedMemberInitializationOffersWorkingHelper(string member, string read)
     {
+        var condition = TestSpan.Create("A() && B() && D()");
         var source = "public class C { static string trace=\"\"; static bool A() { trace+=\"A\"; return true; } static bool B() { trace+=\"B\"; return false; } static bool D() { trace+=\"D\"; return true; } static bool Use(bool value) { trace+=\"Use\"; return value; } "
-            + member + " public static string Run() { bool result=" + read + "; return trace + result; } }";
-        var document = InlineConditionTestFixture.Document(source);
-        var action = Assert.Single(await InlineConditionTestFixture.Actions(document,
-            Assert.Single(await InlineConditionTestFixture.Diagnostics(document))));
-        Assert.Equal(InlineConditionCodeFixProvider.ExtractKey, action.EquivalenceKey);
-        await AssertSavedFixes(source, both: false);
+            + member.Mark(condition) + " public static string Run() { bool result=" + read + "; return trace + result; } }";
+        await AssertSavedFix(source, InlineConditionAnalyzer.ExcessRule, condition, InlineConditionCodeFixProvider.ExtractKey);
     }
 
     [Theory]
@@ -151,11 +175,11 @@ public sealed class InlineConditionRegressionTests
     [InlineData("~C() => Use(A() && B() && D());")]
     public async Task ConstructorAndDestructorArrowsBecomeBlocks(string member)
     {
+        var condition = TestSpan.Create("A() && B() && D()");
         var source = "public class C { static bool A()=>true; static bool B()=>true; static bool D()=>true; static void Use(bool value) { } "
-            + member + " public static string Run() { var value=new C(); return \"ok\"; } }";
-        await AssertSavedFixes(source, both: false);
-        var changed = await InlineConditionTestFixture.Fix(InlineConditionTestFixture.Document(source), InlineConditionCodeFixProvider.ExtractKey);
-        Assert.DoesNotContain(member, (await changed.GetTextAsync()).ToString());
+            + member.Mark(condition) + " public static string Run() { var value=new C(); return \"ok\"; } }";
+        var outcome = await AssertSavedFix(source, InlineConditionAnalyzer.ExcessRule, condition, InlineConditionCodeFixProvider.ExtractKey);
+        Assert.DoesNotContain(member, outcome.Text);
     }
 
     [Theory]
@@ -164,29 +188,49 @@ public sealed class InlineConditionRegressionTests
     [InlineData("A() && B() && D()", InlineConditionCodeFixProvider.ExtractKey)]
     public async Task FixAllMakesBoundedProgressAndIsIdempotent(string condition, string key)
     {
-        var source = key == InlineConditionCodeFixProvider.ExtractKey && condition.StartsWith("A()")
-            ? "class C { static bool A()=>true; static bool B()=>true; static bool D()=>true; static void Use(bool value) { } C()=>Use(" + condition + "); }"
-            : "class C { void M() { var items=new[]{1}; bool a=true; bool result=" + condition + "; } }";
-        var document = InlineConditionTestFixture.Document(source);
-        Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(15));
-        var changed = await FixAll(document, key, timeout.Token);
-        await InlineConditionTestFixture.Compiles(changed);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(await InlineConditionTestFixture.Reparse(changed)));
-        var repeated = await FixAll(changed, key, timeout.Token);
-        Assert.Equal((await changed.GetTextAsync()).ToString(), (await repeated.GetTextAsync()).ToString());
+        var conditionSpan = TestSpan.Create(condition);
+        var isArrowCtor = key == InlineConditionCodeFixProvider.ExtractKey && condition.StartsWith("A()");
+        var rule = isArrowCtor ? InlineConditionAnalyzer.ExcessRule : InlineConditionAnalyzer.OperationsRule;
+        var source = isArrowCtor
+            ? "class C { static bool A()=>true; static bool B()=>true; static bool D()=>true; static void Use(bool value) { } C()=>Use(" + conditionSpan + "); }"
+            : "class C { void M() { var items=new[]{1}; bool a=true; bool result=" + conditionSpan + "; } }";
+
+        await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectDiagnostic(rule, conditionSpan)
+            .Fix(rule, key).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Fact]
     public async Task FixingProducerRetainsAnUnrelatedRootAndReturnWarning()
     {
-        var document = InlineConditionTestFixture.Document("class C { int M(bool a,bool b,bool c,bool d) { bool parsed=int.Parse(\"1\")>0; if(a && b && c && d) return 1; return a ? 2 : 3; } }");
-        var before = await InlineConditionTestFixture.Diagnostics(document, includeReturns: true);
-        Assert.Equal(new[] { "CR0203", "CR0201", "CR0001" }, before.Select(diagnostic => diagnostic.Id));
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey,
-            DiagnosticIds.CombinedConditionOperations);
-        var reparsed = await InlineConditionTestFixture.Reparse(changed);
-        Assert.Equal(new[] { "CR0201", "CR0001" }, (await InlineConditionTestFixture.Diagnostics(reparsed, true)).Select(diagnostic => diagnostic.Id));
+        var producer = TestSpan.Create("int.Parse(\"1\")>0");
+        var condition = TestSpan.Create("a && b && c && d");
+        var ternary = TestSpan.Create("a ? 2 : 3");
+        await Fixes.InlineConditions()
+            .WithAdditionalAnalyzers(RelatedAnalyzers.OfConditions())
+            .WithSource($$"""
+                class C
+                {
+                    int M(bool a, bool b, bool c, bool d)
+                    {
+                        bool parsed = {{producer}};
+                        if ({{condition}}) return 1;
+                        return {{ternary}};
+                    }
+                }
+                """)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, producer)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .ExpectDiagnostic(ExplicitReturnDecisionAnalyzer.Rule, ternary)
+            .ExpectFixes(InlineConditionAnalyzer.OperationsRule, producer, InlineConditionCodeFixProvider.ExtractKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).On(producer)
+            .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
+            .ExpectDiagnostic(ExplicitReturnDecisionAnalyzer.Rule, ternary)
+            .RunAsync();
     }
 
     [Theory]
@@ -194,57 +238,25 @@ public sealed class InlineConditionRegressionTests
     [InlineData("(text?.Replace(\"x\", \"y\")) == \"y\"")]
     public async Task UnsupportedLazyProducerShapeIsOmittedIndividually(string condition)
     {
-        var document = InlineConditionTestFixture.Document("class C { bool M(string? text)=>" + condition + "; }");
-        await InlineConditionTestFixture.Compiles(document);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(document));
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithSource("class C { bool M(string? text)=>" + condition + "; }")
+            .RunAsync();
     }
 
-    private static async Task AssertSavedFixes(string source, bool both, string key = InlineConditionCodeFixProvider.ExtractKey)
+    private static async Task<TestOutcome> AssertSavedFix(
+        string source,
+        DiagnosticDescriptor rule,
+        TestSpan span,
+        string key)
     {
-        var document = InlineConditionTestFixture.Document(source);
-        var before = await InlineConditionTestFixture.Run(document);
-        var diagnostic = Assert.Single(await InlineConditionTestFixture.Diagnostics(document));
-        var actions = await InlineConditionTestFixture.Actions(document, diagnostic);
-        Assert.Equal(both ? 2 : 1, actions.Count);
-        foreach (var action in actions)
-        {
-            var changed = await InlineConditionTestFixture.Fix(document, action.EquivalenceKey!);
-            Assert.Equal(before, await InlineConditionTestFixture.Run(changed));
-            var reparsed = await InlineConditionTestFixture.Reparse(changed);
-            Assert.Equal(before, await InlineConditionTestFixture.Run(reparsed));
-            Assert.Empty(await InlineConditionTestFixture.Diagnostics(reparsed));
-        }
-
-        Assert.Contains(actions, action => action.EquivalenceKey == key);
-    }
-
-    private static async Task<Document> FixAll(Document document, string key, CancellationToken token)
-    {
-        var provider = new InlineConditionCodeFixProvider();
-        var context = new FixAllContext(document, provider, FixAllScope.Document, key, provider.FixableDiagnosticIds,
-            new Diagnostics(), token);
-        var action = await provider.GetFixAllProvider().GetFixAsync(context);
-        var operation = Assert.Single((await action!.GetOperationsAsync(token)).OfType<ApplyChangesOperation>());
-        return operation.ChangedSolution.GetDocument(document.Id)!;
-    }
-
-    private sealed class Diagnostics : FixAllContext.DiagnosticProvider
-    {
-        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken cancellationToken) =>
-            await InlineConditionTestFixture.Diagnostics(document);
-
-        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken cancellationToken) =>
-            Task.FromResult(Enumerable.Empty<Diagnostic>());
-
-        public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken cancellationToken)
-        {
-            var diagnostics = new List<Diagnostic>();
-            foreach (var document in project.Documents)
-            {
-                diagnostics.AddRange(await InlineConditionTestFixture.Diagnostics(document));
-            }
-
-            return diagnostics;
-        }
+        return await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectDiagnostic(rule, span)
+            .ExpectFixes(rule, span, key)
+            .Fix(rule, key).On(span)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .ExpectSameOutput()
+            .RunAsync();
     }
 }

@@ -1,5 +1,5 @@
-using System.Collections.Generic;
-using System.Threading.Tasks;
+using Microsoft.CodeAnalysis.Testing;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -21,12 +21,21 @@ public sealed class InlineConditionDogfoodTests
     public async Task ReferenceShapeDiagnosesAndFixes(string source, string id, bool flowPreserving)
     {
         // Outside a whole return, a flow-preserving if is expanded and the rest is extracted.
-        var document = InlineConditionTestFixture.Document(source);
-        Assert.Equal(id, Assert.Single(await InlineConditionTestFixture.Diagnostics(document)).Id);
         var key = flowPreserving ? InlineConditionCodeFixProvider.ExpandKey : InlineConditionCodeFixProvider.ExtractKey;
-        var changed = await InlineConditionTestFixture.Fix(document, key);
-        await InlineConditionTestFixture.Compiles(changed);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
+        string[] expectedFixes = flowPreserving
+            ? [InlineConditionCodeFixProvider.ExpandKey]
+            : source.Contains("=>", StringComparison.Ordinal)
+                ? [InlineConditionCodeFixProvider.ExtractKey, InlineConditionCodeFixProvider.ExpandKey]
+                : [InlineConditionCodeFixProvider.ExtractKey];
+
+        await Fixes.InlineConditions()
+            .WithSource(source)
+            .ExpectDiagnostic(id)
+            .ExpectFixes(id, span: null, expectedFixes)
+            .Fix(id, key).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -37,7 +46,9 @@ public sealed class InlineConditionDogfoodTests
     [InlineData("class C { bool M(string status) => status.StartsWith(\"a\", System.StringComparison.Ordinal) || status.StartsWith(\"b\", System.StringComparison.Ordinal); }")]
     public async Task ReferenceBoundariesStayAllowed(string source)
     {
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(InlineConditionTestFixture.Document(source)));
+        await Analyzers.For<InlineConditionAnalyzer>()
+            .WithSource(source)
+            .RunAsync();
     }
 
     [Theory]
@@ -46,11 +57,15 @@ public sealed class InlineConditionDogfoodTests
     [InlineData("System.Collections.Generic.IReadOnlyDictionary<string, int>")]
     public async Task DictionaryCatalogueMatchesEachSupportedDeclaration(string type)
     {
-        var document = InlineConditionTestFixture.Document("class C { void M(" + type + " dict) { if (dict.TryGetValue(\"key\", out var value) && value > 0) System.Console.WriteLine(value); } }");
-        Assert.Equal("CR0203", Assert.Single(await InlineConditionTestFixture.Diagnostics(document)).Id);
-        var changed = await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExpandKey);
-        await InlineConditionTestFixture.Compiles(changed);
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
+        var condition = TestSpan.Create("dict.TryGetValue(\"key\", out var value) && value > 0");
+        await Fixes.InlineConditions()
+            .WithSource("class C { void M(" + type + " dict) { if (" + condition + ") System.Console.WriteLine(value); } }")
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .ExpectFixes(InlineConditionAnalyzer.OperationsRule, condition, InlineConditionCodeFixProvider.ExpandKey)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(condition)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -60,13 +75,22 @@ public sealed class InlineConditionDogfoodTests
     [InlineData("(int)value > 0")]
     public async Task ProducingCatalogueLeavesTerminateAfterEitherFix(string expression)
     {
-        var document = InlineConditionTestFixture.Document("class C { bool M(string text, double value) => " + expression + "; }");
-        Assert.Equal("CR0203", Assert.Single(await InlineConditionTestFixture.Diagnostics(document)).Id);
-        foreach (var key in new[] { InlineConditionCodeFixProvider.ExtractKey, InlineConditionCodeFixProvider.ExpandKey })
-        {
-            var changed = await InlineConditionTestFixture.Fix(document, key);
-            await InlineConditionTestFixture.Compiles(changed);
-            Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
-        }
+        var condition = TestSpan.Create(expression);
+        var test = Fixes.InlineConditions()
+            .WithSource("class C { bool M(string text, double value) => " + condition + "; }")
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .ExpectFixes(
+                InlineConditionAnalyzer.OperationsRule,
+                condition,
+                InlineConditionCodeFixProvider.ExtractKey,
+                InlineConditionCodeFixProvider.ExpandKey);
+
+        await ExpectClean(test.Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).On(condition));
+        await ExpectClean(test.Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExpandKey).On(condition));
+    }
+
+    private static async Task ExpectClean(CodeFixChain<DefaultVerifier> chain)
+    {
+        await chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
     }
 }

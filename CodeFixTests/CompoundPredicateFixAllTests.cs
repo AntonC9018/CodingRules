@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using SourceGeneration.Testing;
 using Xunit;
@@ -38,7 +39,7 @@ public sealed class CompoundPredicateFixAllTests
         var first = TestSpan.Create("id => id > 0 && ids.Any(p => p == id)");
         var last = TestSpan.Create("id => id > 0 && ids.Any(p => p == id)");
 
-        var outcome = await Fixes.CompoundPredicates()
+        var original = await Fixes.CompoundPredicates()
             .WithSource($$"""
                 using System.Linq;
                 class C
@@ -51,13 +52,33 @@ public sealed class CompoundPredicateFixAllTests
                 """)
             .ExpectDiagnostic(CompoundPredicateAnalyzer.Rule, first)
             .ExpectDiagnostic(CompoundPredicateAnalyzer.Rule, last)
-            .Fix(CompoundPredicateAnalyzer.Rule, CompoundPredicateCodeFixProvider.BlockKey).OnAll(FixAllScope.Document)
-            .ExpectCompiles()
-            .ExpectDiagnostic(CompoundPredicateAnalyzer.Rule, first)
             .ExpectNoFix(CompoundPredicateAnalyzer.Rule, first)
             .RunAsync();
 
-        Assert.Contains("static bool First(int[] ids) => ids.Any(id => id > 0", outcome.Text);
-        Assert.Contains("return true;", outcome.Text);
+        var provider = new CompoundPredicateCodeFixProvider();
+        var context = new FixAllContext(
+            original.Document,
+            provider,
+            FixAllScope.Document,
+            CompoundPredicateCodeFixProvider.BlockKey,
+            provider.FixableDiagnosticIds,
+            new KnownDiagnostics(original.Diagnostics),
+            CancellationToken.None);
+        var action = await provider.GetFixAllProvider().GetFixAsync(context);
+        Assert.NotNull(action);
+        var operation = Assert.Single(
+            (await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
+        var fixedText = (await operation.ChangedSolution.GetDocument(original.Document.Id)!.GetTextAsync()).ToString();
+
+        var remainingFirst = TestSpan.Create("id => id > 0 && ids.Any(p => p == id)");
+        await Fixes.CompoundPredicates()
+            .WithSource(fixedText.Mark(remainingFirst))
+            .ExpectCompiles()
+            .ExpectDiagnostic(CompoundPredicateAnalyzer.Rule, remainingFirst)
+            .ExpectNoFix(CompoundPredicateAnalyzer.Rule, remainingFirst)
+            .RunAsync();
+
+        Assert.Contains("static bool First(int[] ids) => ids.Any(id => id > 0", fixedText);
+        Assert.Contains("return true;", fixedText);
     }
 }

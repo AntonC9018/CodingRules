@@ -234,9 +234,11 @@ public sealed class SpanSafetyTests
             .Fix(SpanTextAnalyzer.Rule, SpanTextCodeFixProvider.Key).OnAll(scope)
             .ExpectCompiles();
 
-        await remaining
-            .Aggregate(fixedAll, (chain, span) => chain.ExpectDiagnostic(SpanTextAnalyzer.Rule, span))
-            .RunAsync();
+        fixedAll = remaining.Length == 0
+            ? fixedAll.ExpectNoDiagnostics()
+            : remaining.Aggregate(fixedAll, (chain, span) => chain.ExpectDiagnostic(SpanTextAnalyzer.Rule, span));
+
+        await fixedAll.RunAsync();
     }
 
     [Fact]

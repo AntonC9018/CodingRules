@@ -22,7 +22,7 @@ are in [artifacts/test-latency/REPORT.md](artifacts/test-latency/REPORT.md).
 
 - Run the focused tests for the code you changed first (targeted `--filter`).
 - For a broad local check, exclude the heavyweight package tests:
-  `dotnet test CodingRules.slnx -c Release -p:WarningsNotAsErrors=NU1902;NU1903 --filter FullyQualifiedName!~PackageConsumptionTests`.
+  `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName!~PackageConsumptionTests`.
 - Do not run `dotnet pack` or the `build/verify-*-consumer.py` gates while
   developing. `PackageConsumptionTests` and those gates each repack the package
   and spawn consumer builds/formatters, so they dominate implementation time.

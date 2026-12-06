@@ -1,6 +1,4 @@
-using System.Linq;
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
+using SourceGeneration.Testing;
 using Xunit;
 
 namespace CodingRules;
@@ -10,7 +8,10 @@ public sealed class ReviewedComputationRuntimeTests
     [Fact]
     public async Task ReflectionKeepsGuardedLookupOrderAndNamesTheServiceResult()
     {
-        const string source = """
+        var argument = TestSpan.Create("value.GetGenericArguments()[0]");
+        var condition = TestSpan.Create(
+            $"length != 0 && provider.GetService(typeof(IKeyEqualityComparer<>).MakeGenericType({argument})) is null");
+        var source = $$"""
             using System;
             using System.Collections.Generic;
             using System.Reflection;
@@ -33,7 +34,7 @@ public sealed class ReviewedComputationRuntimeTests
                 }
                 static bool Check(IServiceProvider provider, Type value, int length)
                 {
-                    if (length != 0 && provider.GetService(typeof(IKeyEqualityComparer<>).MakeGenericType(value.GetGenericArguments()[0])) is null)
+                    if ({{condition}})
                         return false;
                     return true;
                 }
@@ -57,20 +58,27 @@ public sealed class ReviewedComputationRuntimeTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        const string expected = "True;type;service;False;type;service;True;type;index;type;service;failure;";
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        document = await FixOperations(document, StatementOperationCodeFixProvider.ExtractKey);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        Assert.Equal("CR0203", Assert.Single(await InlineConditionTestFixture.Diagnostics(document)).Id);
+
         // The guard is an if condition, which only extraction rewrites.
-        var changed = await InlineConditionTestFixture.Reparse(await InlineConditionTestFixture.Fix(document, InlineConditionCodeFixProvider.ExtractKey));
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-        Assert.Empty(await InlineConditionTestFixture.Diagnostics(changed));
         // The lookup is a named producer before the null test, still reached
         // only in the original short-circuited branch.
-        var text = (await changed.GetTextAsync()).ToString();
-        Assert.Contains(" = provider.GetService(", text);
+        var outcome = await Fixes.StatementOperations()
+            .WithAdditionalAnalyzers(new InlineConditionAnalyzer())
+            .WithAdditionalCodeFixes(new InlineConditionCodeFixProvider())
+            .WithSource(source)
+            .ExpectOutput("True;type;service;False;type;service;True;type;index;type;service;failure;")
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, argument)
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, condition)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnEach()
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule)
+            .Fix(InlineConditionAnalyzer.OperationsRule, InlineConditionCodeFixProvider.ExtractKey).OnSingle()
+            .ExpectSameOutput()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains(" = provider.GetService(", outcome.Text);
     }
 
     [Theory]
@@ -109,11 +117,17 @@ public sealed class ReviewedComputationRuntimeTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        const string expected = "enumerate;enumerate;enumerate;failure;defaults/key:profiles/user/key";
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        var changed = await FixOperations(document, key);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
+
+        _ = key;
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectOutput("enumerate;enumerate;enumerate;failure;defaults/key:profiles/user/key")
+            .ExpectDiagnostic(StatementOperationAnalyzer.ConditionalRule)
+            .Fix(StatementOperationAnalyzer.ConditionalRule).OnEach()
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -122,7 +136,8 @@ public sealed class ReviewedComputationRuntimeTests
     [InlineData(true, true, "ctor;literal;get;get;use;format;append;")]
     public async Task InnerExtractionKeepsHandlerGating(bool enabled, bool appendEnabled, string expected)
     {
-        var source = """
+        var call = TestSpan.Create("Get(Get(1))");
+        var source = $$"""
             using System;
             using System.Runtime.CompilerServices;
             public class C
@@ -146,20 +161,24 @@ public sealed class ReviewedComputationRuntimeTests
                     Enabled = ENABLED;
                     AppendEnabled = APPEND_ENABLED;
                     var list = new ListStringBuilder();
-                    list.Append($"value:{Use(Get(Get(1)))}");
+                    list.Append($"value:{Use({{call}})}");
                     return Events;
                 }
             }
             """;
         source = source.Replace("APPEND_ENABLED", appendEnabled ? "true" : "false")
             .Replace("ENABLED", enabled ? "true" : "false");
-        var document = StatementOperationTestFixture.Document(source);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        var diagnostic = Assert.Single(await StatementOperationTestFixture.Diagnostics(document));
-        var actions = await StatementOperationTestFixture.Actions(document, diagnostic);
-        Assert.Equal(StatementOperationCodeFixProvider.ExtractKey, Assert.Single(actions).EquivalenceKey);
-        var changed = await FixOperations(document, StatementOperationCodeFixProvider.ExtractKey);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
+
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectOutput(expected)
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, call)
+            .ExpectFixes(StatementOperationAnalyzer.NestedRule, call, StatementOperationCodeFixProvider.ExtractKey)
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnEach()
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 
     [Theory]
@@ -167,7 +186,8 @@ public sealed class ReviewedComputationRuntimeTests
     [InlineData(StatementOperationCodeFixProvider.ExpandKey)]
     public async Task NestedLookupKeepsReceiverConstructionOrderAndJsonFailure(string key)
     {
-        const string source = """
+        var lookup = TestSpan.Create("new NodeDataKey<object>(new(GetAction()[\"key\"]!.GetValue<string>().Split('.')[0]))");
+        var source = $$"""
             using System;
             using System.Text.Json.Nodes;
             public class C
@@ -195,7 +215,7 @@ public sealed class ReviewedComputationRuntimeTests
                     if (invalid) return new JsonObject { ["key"] = 1 };
                     return new JsonObject { ["key"] = "section.value" };
                 }
-                static Key Lookup() => GetNode().GetOrAdd(new NodeDataKey<object>(new(GetAction()["key"]!.GetValue<string>().Split('.')[0])));
+                static Key Lookup() => GetNode().GetOrAdd({{lookup}});
                 public static string Run()
                 {
                     events = "";
@@ -208,26 +228,15 @@ public sealed class ReviewedComputationRuntimeTests
                 }
             }
             """;
-        var document = StatementOperationTestFixture.Document(source);
-        const string expected = "receiver;action;key;data;lookup;section;receiver;action;failure;";
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(document));
-        var changed = await FixOperations(document, key);
-        Assert.Equal(expected, await StatementOperationTestFixture.Run(changed));
-    }
 
-    internal static async Task<Document> FixOperations(Document document, string key)
-    {
-        for (var pass = 0; pass < 12; pass++)
-        {
-            var diagnostics = await StatementOperationTestFixture.Diagnostics(document);
-            if (diagnostics.Length == 0) return document;
-            var actions = await StatementOperationTestFixture.Actions(document, diagnostics[0]);
-            Assert.NotEmpty(actions);
-            var selected = actions.FirstOrDefault(action => action.EquivalenceKey == key) ?? actions[0];
-            document = await StatementOperationTestFixture.Reparse(await StatementOperationTestFixture.Fix(document, selected.EquivalenceKey!));
-            await StatementOperationTestFixture.Compiles(document);
-        }
-        Assert.Fail("Operation fixes did not converge in twelve passes.");
-        return document;
+        await Fixes.StatementOperations()
+            .WithSource(source)
+            .ExpectOutput("receiver;action;key;data;lookup;section;receiver;action;failure;")
+            .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, lookup)
+            .Fix(StatementOperationAnalyzer.NestedRule, key).OnEach()
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .ExpectNoDiagnostics()
+            .RunAsync();
     }
 }

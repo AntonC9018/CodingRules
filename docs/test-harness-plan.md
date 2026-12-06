@@ -1,8 +1,8 @@
 # Test harness plan
 
 Replace the seven `*TestFixture.cs` files and ~20 private test helpers with the
-`Anton.SourceGeneration.RoslynTesting` builders, extended upstream. Validated by a review agent
-on 2026-12-06; technical notes are in the appendix.
+`Anton.SourceGeneration.RoslynTesting` builders, extended upstream. Technical notes are in
+the appendix.
 
 ## What tests will look like
 
@@ -30,6 +30,56 @@ internal static class Projects
 }
 ```
 
+### Fixing named spans
+
+A `TestSpan` names a piece of the source. Fixes and expectations refer to it. This is
+`PipelineInteractionTests.MaterializerAndStageFixOrdersPreserveEachIndependentOwner`, which checks
+that two overlapping findings can be fixed in either order:
+
+```csharp
+var projection = TestSpan.Create("x => F(F(F(x)))");
+var selectors = TestSpan.Create($"xs.Select({projection}).ToDictionary(x => x)");   // spans can nest
+
+var test = Fixes.Pipelines()
+    .WithSource(TestCode.Create($$"""
+        using System.Linq;
+        class C
+        {
+            static int F(int x) => x;
+            static object M(int[] xs) => {{selectors}};
+        }
+        """))
+    .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule, projection)
+    .ExpectDiagnostic(PipelineAnalyzer.SelectorsRule, selectors);
+
+await test
+    .Fix(PipelineAnalyzer.SelectorsRule).On(selectors)
+    .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule, projection)
+    .Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).On(projection)
+    .ExpectNoDiagnostics()
+    .RunAsync();
+
+await test
+    .Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).On(projection)
+    .ExpectDiagnostic(PipelineAnalyzer.SelectorsRule, selectors)
+    .Fix(PipelineAnalyzer.SelectorsRule).On(selectors)
+    .ExpectNoDiagnostics()
+    .RunAsync();
+```
+
+- **`Fix` copies.** It leaves `test` unchanged, so both chains start from the original source.
+- **`Fix(rule)` or `Fix(rule, key)`.** The key selects the lightbulb option. It is required when the
+  rule offers more than one.
+- **`On(a, b)`** fixes those spans one after another. **`OnAll()`** runs Fix All.
+- **`Expect…` applies to the code at that point in the chain.** Expected diagnostics must match
+  exactly. `ExpectDiagnostic(rule)` without a span is for findings that a fix creates in new code.
+- **Nothing is asserted implicitly after a fix.** A step without `Expect…` calls is not checked, and
+  compilation is checked only by `ExpectCompiles()`.
+- **Nothing runs before `RunAsync`.** It returns the outcome: final text, remaining diagnostics,
+  compiler errors and program output.
+- **Spans follow the code.** An edit inside a span resizes it. If a fix replaces the span or crosses
+  its edge, using it again fails the test.
+
 ### A fix keeps runtime behaviour
 
 Before (`PipelineRuntimeTests`):
@@ -41,41 +91,24 @@ for (var pass = 0; pass < 3 && (await PipelineTestFixture.Diagnostics(document))
     document = await PipelineTestFixture.Fix(document, key);
 Assert.Empty(await PipelineTestFixture.Diagnostics(document));
 Assert.Equal(before, await StatementOperationTestFixture.Run(document));
+Assert.Contains("overflow", before);
 ```
 
 After:
 
 ```csharp
-await Fixes.Pipelines()
-    .WithSource(source)                 // TestCode with InterpolateDiagnostic markers
-    .WithEquivalenceKey(key)
-    .WithIterations(3)
-    .ExpectNoRemainingDiagnostics()
-    .ExpectSameOutput()                 // runs C.Run() before and after
-    .ApplyAsync();
-```
+var outcome = await test
+    .Fix(PipelineAnalyzer.ProjectionRule, key).On(overflowing, lazy)
+    .ExpectNoDiagnostics()
+    .ExpectSameOutput()                 // C.Run() returns the same as in the original source
+    .RunAsync();
 
-### Inspecting the result instead of asserting it
-
-`ApplyAsync` asserts only what was declared with `Expect…()`. Everything else is on the outcome.
-
-```csharp
-var shapeFirst = await Fixes.Pipelines()
-    .WithSource(source)
-    .FixingDiagnostic(DiagnosticIds.ExplicitCollectionSelectors)
-    .WithEquivalenceKey(PipelineCodeFixProvider.SelectorsKey)
-    .ApplyAsync();
-
-Assert.Equal([DiagnosticIds.ComposedProjection], shapeFirst.RemainingDiagnostics.Select(item => item.Id));
-Assert.Empty(shapeFirst.CompilerErrors);
-
-var finished = await shapeFirst.ThenApplyAsync(PipelineCodeFixProvider.ExtractKey);
-Assert.Empty(finished.RemainingDiagnostics);
+Assert.Contains("overflow", outcome.OriginalOutput);
 ```
 
 ### Pinned output
 
-Unchanged builder, plus a preset and a key. Microsoft testing also checks Fix All in every scope,
+The existing builder, plus a preset and a key. Microsoft testing also checks Fix All in every scope,
 the iteration count and that the fixed code compiles.
 
 ```csharp
@@ -86,8 +119,7 @@ await Fixes.InlineConditions()
             bool M(bool a, bool b, bool c) => {{InterpolateDiagnostic("a && b || c", InlineConditionAnalyzer.MixedRule)}};
         }
         """))
-    .WithEquivalenceKey(InlineConditionCodeFixProvider.ExpandKey)
-    .WithFixedCode(Expected.Read("InlineCondition.Fixed.cs.txt"))
+    .WithFixedCode(Expected.Read("InlineCondition.Fixed.cs.txt"), InlineConditionCodeFixProvider.ExpandKey)
     .RunAsync();
 ```
 
@@ -126,50 +158,23 @@ severity, honours scoped `#pragma` and `[SuppressMessage]` without hiding a neig
 
 ## Where the code goes
 
-- **Upstream (RoslynTesting 1.1.0):** `RoslynTestProject`, `InProject`, `WithEquivalenceKey`,
-  `WithIterations`, `WithAdditionalSource`, `WithAdditionalAnalyzers`, `FixingDiagnostic`,
-  `ExpectDiagnostics`, `ExpectFixedDiagnostics`, `ExpectSameOutput`, `ApplyAsync`,
-  `CodeFixOutcome`.
+- **Upstream (RoslynTesting 1.1.0):** `RoslynTestProject` and public builder constructors;
+  `TestSpan`, with span overloads of `InterpolateDiagnostic` and `ExpectDiagnostic`; the
+  `Fix` / `On` / `OnAll` chain with its `Expect…` methods and `CodeFixOutcome`; a key on
+  `WithFixedCode`; `WithAdditionalSource`, `WithAdditionalAnalyzers`, `WithAdditionalCodeFixes`.
 - **CodingRules (`TestSupport/`):** `Fixes` / `Analyzers` / `Projects` presets, `ConsumerFixture`,
   `Expected`, `FindingMarkers`, `AnalyzerPolicyTests<TAnalyzer>`.
 
 ## Steps
 
 1. Move CodingRules to the published SDK 1.1.1 and drop the manual Pkcs references.
-2. Implement the upstream additions with tests; pack RoslynTesting `1.1.0-local.N` into
+2. Prototype span tracking on real fixes. The chain depends on it, and it is untested.
+3. Implement the upstream additions with tests; pack RoslynTesting `1.1.0-local.N` into
    `artifacts/local-feed`.
-3. Pilot: Pipeline tests, one pinned test, one consumer fixture, TupleData and SealConcreteClass.
+4. Pilot: Pipeline tests, one pinned test, one consumer fixture, TupleData and SealConcreteClass.
    Show the migrated code before continuing.
-4. Migrate the remaining families, one commit each.
-5. Release upstream (RoslynTesting 1.1.0, SDK 1.1.2) and switch to the published packages.
-
-## Open question
-
-Microsoft testing requires every reported diagnostic to be declared with its id and its exact
-location. Current tests mostly check the id only:
-
-```csharp
-var document = PipelineTestFixture.Document($"… static object M(int[] xs) => {expression}; …");
-Assert.Equal("CR0400", Assert.Single(await PipelineTestFixture.Diagnostics(document)).Id);
-```
-
-With the builder, the source marks the reported text with `InterpolateDiagnostic`; a diagnostic
-that is missing, extra, or one character off fails the test. Theory rows keep plain strings and
-the test body builds the `TestCode`:
-
-```csharp
-.WithSource(TestCode.Create(
-    $"… static object M(int[] xs) => {InterpolateDiagnostic(expression, PipelineAnalyzer.ProjectionRule)}; …"))
-```
-
-That checks more, but each migrated test must know which text the diagnostic covers. Where the
-reported span is not the whole interpolated expression, the row needs a separate span argument.
-Options:
-
-1. Mark spans everywhere (stronger tests, slower migration).
-2. Add an id-only expectation for `ApplyAsync`, `.ExpectDiagnostics(PipelineAnalyzer.ProjectionRule)`
-   without a location, used where a test never cared about location; mark spans only in tests
-   about where a diagnostic is reported.
+5. Migrate the remaining families, one commit each.
+6. Release upstream (RoslynTesting 1.1.0, SDK 1.1.2) and switch to the published packages.
 
 ## Appendix: validated technical notes
 
@@ -179,7 +184,7 @@ Options:
 - Language version, nullable and documentation mode come from overriding `CreateParseOptions` /
   `CreateCompilationOptions`. Microsoft's defaults differ from the current fixtures, so presets set
   them explicitly.
-- `ApplyAsync` reuses Microsoft testing's project creation and diagnostic matching through a
+- The fix chain reuses Microsoft testing's project creation and diagnostic matching through a
   `RunImplAsync` override, so both paths build identical projects.
 - `CompilerErrors` includes nullable `CS86xx` warnings, matching today's `Compiles`.
 - Fixed and batch states use `MarkupMode.Allow`; otherwise diagnostics marked in fixed code are

@@ -128,8 +128,10 @@ public sealed class SpanSafetyTests
             .ToArray();
         Assert.Contains("InspectTextLength", locals);
         Assert.Contains("sourceText", locals);
-        Assert.Contains(root.DescendantNodes().OfType<LocalFunctionStatementSyntax>(), local => local.Identifier.ValueText != "InspectTextLength");
-        Assert.Contains(root.DescendantNodes().OfType<ParameterSyntax>(), parameter => parameter.Identifier.ValueText != "sourceText");
+        var helper = Assert.Single(root.DescendantNodes().OfType<LocalFunctionStatementSyntax>());
+        Assert.NotEqual("InspectTextLength", helper.Identifier.ValueText);
+        Assert.NotEmpty(helper.ParameterList.Parameters);
+        Assert.All(helper.ParameterList.Parameters, parameter => Assert.NotEqual("sourceText", parameter.Identifier.ValueText));
         Assert.Contains("// before", outcome.Text);
         Assert.Contains("// after", outcome.Text);
         Assert.Contains("Observe(line: 42)", outcome.Text);

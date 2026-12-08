@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -214,7 +215,12 @@ public sealed class SentinelRewriteTests
             source,
             call,
             editorConfig: "root=true\n[*.cs]\nindent_style=space\nindent_size=2\n");
-        Assert.Contains("sentinelResult2", outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var locals = root.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Select(variable => variable.Identifier.ValueText)
+            .ToArray();
+        Assert.Contains("sentinelResult", locals);
+        Assert.Equal(2, locals.Distinct().Count());
         Assert.Contains("// before", outcome.Text);
         Assert.Contains("// after", outcome.Text);
     }

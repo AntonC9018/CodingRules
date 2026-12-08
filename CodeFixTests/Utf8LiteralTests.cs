@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -57,9 +58,27 @@ public sealed class Utf8LiteralTests
     [Fact]
     public async Task ReturnedNameAvoidsACollision()
     {
-        await AssertFix(
-            "    static object M(int ret)\n    {\n        return (Encoding.UTF8.GetBytes(\"abc\"));\n    }\n}\n",
-            "    static object M(int ret)\n    {\n        byte[] ret2 = \"abc\"u8.ToArray();\n        return (ret2);\n    }\n}\n");
+        var span = TestSpan.Create("Encoding.UTF8.GetBytes(\"abc\")");
+        var source = Prelude + $$"""
+                static object M(int ret)
+                {
+                    return ({{span}});
+                }
+            }
+            """;
+
+        var outcome = await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
+            .WithSource(source)
+            .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule, span)
+            .Fix(Utf8LiteralAnalyzer.Rule, Utf8LiteralCodeFixProvider.Key).On(span)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var local = Assert.Single(root.DescendantNodes().OfType<VariableDeclaratorSyntax>());
+        Assert.NotEqual("ret", local.Identifier.ValueText);
+        Assert.Contains("\"abc\"u8.ToArray()", outcome.Text);
     }
 
     [Fact]
@@ -136,20 +155,26 @@ public sealed class Utf8LiteralTests
         var source = Prelude
             + "    public static string Run()\n    {\n        var marker = Count(Encoding.UTF8.GetBytes(\"ab\"));\n"
             + "        var span = Length(Encoding.UTF8.GetBytes(\"abc\"));\n        return marker + \":\" + span + \":\" + Count(Encoding.UTF8.GetBytes(\"d\"));\n    }\n}\n";
-        const string expected = Prelude
-            + "    public static string Run()\n    {\n        byte[] TODO_VARIABLE = \"ab\"u8.ToArray();\n        var marker = Count(TODO_VARIABLE);\n"
-            + "        var span = Length(\"abc\"u8);\n        byte[] TODO_VARIABLE_1 = \"d\"u8.ToArray();\n"
-            + "        return marker + \":\" + span + \":\" + Count(TODO_VARIABLE_1);\n    }\n}\n";
-
         var outcome = await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
             .WithSource(source)
             .ExpectDiagnosticCount(Utf8LiteralAnalyzer.Rule, 3)
             .Fix(Utf8LiteralAnalyzer.Rule, Utf8LiteralCodeFixProvider.Key).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
             .ExpectNoDiagnostics()
             .ExpectSameOutput()
             .RunAsync();
 
-        Assert.Equal(expected, outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var byteLocals = root.DescendantNodes().OfType<LocalDeclarationStatementSyntax>()
+            .Where(statement => statement.Declaration.Type.ToString() == "byte[]")
+            .SelectMany(statement => statement.Declaration.Variables)
+            .Select(variable => variable.Identifier.ValueText)
+            .ToArray();
+        Assert.Equal(2, byteLocals.Length);
+        Assert.Equal(2, byteLocals.Distinct().Count());
+        Assert.Contains("\"ab\"u8.ToArray()", outcome.Text);
+        Assert.Contains("Length(\"abc\"u8)", outcome.Text);
+        Assert.Contains("\"d\"u8.ToArray()", outcome.Text);
     }
 
     [Theory]

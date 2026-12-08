@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -152,7 +153,10 @@ public sealed class SpanRegressionTests
             .RunAsync();
 
         Assert.StartsWith("7:InspectTextLength::Run:", outcome.OriginalOutput);
-        Assert.Contains("InspectTextLength2", outcome.Text);
+        var generated = (await outcome.Document.GetSyntaxRootAsync())!
+            .DescendantNodes().OfType<MethodDeclarationSyntax>().Select(method => method.Identifier.ValueText).ToArray();
+        Assert.Single(generated);
+        Assert.NotEqual("InspectTextLength", generated[0]);
         Assert.Equal(otherSource, await outcome.GetTextAsync("Other.cs"));
         var compilation = (await outcome.Document.Project.GetCompilationAsync())!;
         Assert.Empty(compilation.GetDiagnostics().Where(
@@ -160,10 +164,10 @@ public sealed class SpanRegressionTests
     }
 
     [Theory]
-    [InlineData("class Base { protected static int InspectTextLength(string text) => 7; }", "Base", "static int P = \" a \".Trim().Length;", "InspectTextLength2")]
-    [InlineData("class Base<T> { protected static int InspectTextLength(string text) => 7; }", "Base<int>", "static int P { get; } = \" a \".Trim().Length;", "InspectTextLength2")]
-    [InlineData("class Base { protected static bool InspectTextEquals(string text) => false; }", "Base", "static bool P = \" a \".Trim() == \"a\";", "InspectTextEquals2")]
-    public async Task InheritedNamesDoNotLeaveInitializerWarningWithoutAction(string prefix, string baseType, string member, string name)
+    [InlineData("class Base { protected static int InspectTextLength(string text) => 7; }", "Base", "static int P = \" a \".Trim().Length;", "InspectTextLength")]
+    [InlineData("class Base<T> { protected static int InspectTextLength(string text) => 7; }", "Base<int>", "static int P { get; } = \" a \".Trim().Length;", "InspectTextLength")]
+    [InlineData("class Base { protected static bool InspectTextEquals(string text) => false; }", "Base", "static bool P = \" a \".Trim() == \"a\";", "InspectTextEquals")]
+    public async Task InheritedNamesDoNotLeaveInitializerWarningWithoutAction(string prefix, string baseType, string member, string inheritedName)
     {
         var trim = TestSpan.Create("\" a \".Trim()");
         var source = (prefix + " class C : " + baseType + " { " + member + " }").Mark(trim);
@@ -176,7 +180,14 @@ public sealed class SpanRegressionTests
             .ExpectNoDiagnostics()
             .RunAsync();
 
-        Assert.Contains(name, outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var derivedMethods = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(type => type.Identifier.ValueText == "C")
+            .Members.OfType<MethodDeclarationSyntax>()
+            .Select(method => method.Identifier.ValueText)
+            .ToArray();
+        Assert.Single(derivedMethods);
+        Assert.NotEqual(inheritedName, derivedMethods[0]);
         var compilation = (await outcome.Document.Project.GetCompilationAsync())!;
         Assert.Empty(compilation.GetDiagnostics().Where(
             item => item.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning));

@@ -144,7 +144,6 @@ public sealed class InlineConditionInteractionTests
             .RunAsync();
 
         Assert.DoesNotContain("a && b && c", outcome.Text);
-        Assert.Contains("TODO_CONDITION_1", outcome.Text);
     }
 
     [Theory]

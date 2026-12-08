@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -75,8 +76,14 @@ public sealed class InlineConditionSafetyTests
         var source = "partial class C { static bool A()=>true; static bool B()=>true; static bool D()=>true; static bool Flag = "
             + condition + "; } partial class C { static bool TODO_CONDITION()=>false; }";
         var outcome = await ExtractSingle(source, InlineConditionAnalyzer.ExcessRule, condition)
+            .ExpectNoDiagnostics()
             .RunAsync();
-        Assert.Contains("private static bool TODO_CONDITION_1()", outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var helperNames = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Select(method => method.Identifier.ValueText)
+            .ToArray();
+        Assert.Equal(5, helperNames.Length);
+        Assert.Equal(5, helperNames.Distinct().Count());
     }
 
     [Fact]

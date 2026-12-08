@@ -1,6 +1,4 @@
-using System.Collections;
 using System.Collections.Immutable;
-using System.Reflection;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -113,22 +111,12 @@ public sealed class SentinelBoundaryTests
         var model = (await original.Document.GetSemanticModelAsync())!;
         var root = (await original.Document.GetSyntaxRootAsync())!;
 
-        // Inspect the existing work budget, rather than asserting elapsed time
-        // or adding an analyzer counter solely for this regression.
-        var assembly = typeof(PrimitiveSentinelAnalyzer).Assembly;
-        var hostType = assembly.GetType("CodingRules.SentinelHost")!;
-        var summariesType = assembly.GetType("CodingRules.SentinelSummaries")!;
-        var contextType = summariesType.GetNestedType("WalkContext", BindingFlags.NonPublic)!;
-        var context = Activator.CreateInstance(contextType, true)!;
         var method = root.DescendantNodes().OfType<MethodDeclarationSyntax>().Last();
-        var host = hostType.GetMethod("Create")!.Invoke(null, [method, model, CancellationToken.None]);
-        var summaries = Activator.CreateInstance(summariesType, [model.Compilation])!;
-        summariesType.GetMethod("Walk", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(summaries, [host, model, context, 0, CancellationToken.None]);
-        var work = (int)contextType.GetField("Work")!.GetValue(context)!;
-        Assert.InRange(work, 1, root.DescendantNodesAndSelf().Count());
-        Assert.Equal(0, contextType.GetField("Truncations")!.GetValue(context));
-        Assert.Equal(20, ((IDictionary)contextType.GetField("Completed")!.GetValue(context)!).Count);
+        var host = SentinelHost.Create(method, model, CancellationToken.None)!;
+        var stats = new SentinelSummaries(model.Compilation).MeasureWalk(host, model, CancellationToken.None);
+        Assert.InRange(stats.Work, 1, root.DescendantNodesAndSelf().Count());
+        Assert.Equal(0, stats.Truncations);
+        Assert.Equal(20, stats.Completed);
     }
 
     [Theory]
@@ -187,7 +175,7 @@ public sealed class SentinelBoundaryTests
             .RunAsync();
 
         Assert.NotEmpty(outcome.Diagnostics);
-        Assert.DoesNotContain(outcome.Diagnostics, item => item.Id == DiagnosticIds.PrimitiveSentinelReturn);
+        Assert.All(outcome.Diagnostics, item => Assert.Equal(DiagnosticIds.UncheckedHelperSentinel, item.Id));
     }
 
     [Theory]

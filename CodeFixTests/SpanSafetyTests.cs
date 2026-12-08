@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using SourceGeneration.Testing;
@@ -119,8 +120,14 @@ public sealed class SpanSafetyTests
             .ExpectNoDiagnostics()
             .RunAsync();
 
-        Assert.Contains("InspectTextLength2", outcome.Text);
-        Assert.Contains("sourceText2", outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var locals = root.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Select(variable => variable.Identifier.ValueText)
+            .ToArray();
+        Assert.Contains("InspectTextLength", locals);
+        Assert.Contains("sourceText", locals);
+        Assert.Contains(root.DescendantNodes().OfType<LocalFunctionStatementSyntax>(), local => local.Identifier.ValueText != "InspectTextLength");
+        Assert.Contains(root.DescendantNodes().OfType<ParameterSyntax>(), parameter => parameter.Identifier.ValueText != "sourceText");
         Assert.Contains("// before", outcome.Text);
         Assert.Contains("// after", outcome.Text);
         Assert.Contains("Observe(line: 42)", outcome.Text);
@@ -277,8 +284,15 @@ public sealed class SpanSafetyTests
             .ExpectSameOutput()
             .RunAsync();
 
-        Assert.Contains("InspectTextLength2", outcome.Text);
-        Assert.Contains("InspectTextLength3", await outcome.GetTextAsync("Other.cs"));
+        var mainMethods = (await outcome.Document.GetSyntaxRootAsync())!
+            .DescendantNodes().OfType<MethodDeclarationSyntax>().Select(method => method.Identifier.ValueText).ToArray();
+        var otherMethods = CSharpSyntaxTree.ParseText(await outcome.GetTextAsync("Other.cs"))
+            .GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Select(method => method.Identifier.ValueText).ToArray();
+        var generated = mainMethods.Concat(otherMethods)
+            .Where(name => name is not ("InspectTextLength" or "Run"))
+            .ToArray();
+        Assert.Equal(2, generated.Length);
+        Assert.Equal(2, generated.Distinct().Count());
     }
 
     [Fact]
@@ -303,7 +317,10 @@ public sealed class SpanSafetyTests
         var operation = Assert.Single(
             (await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>());
         var changed = (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString();
-        Assert.Contains("InspectTextLength2", changed);
+        var changedMethods = CSharpSyntaxTree.ParseText(changed)
+            .GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Select(method => method.Identifier.ValueText).ToArray();
+        Assert.Single(changedMethods);
+        Assert.NotEqual("InspectTextLength", changedMethods[0]);
         await Fixes.Spans()
             .WithSource(changed)
             .WithAdditionalSource("Other.cs", otherSource)

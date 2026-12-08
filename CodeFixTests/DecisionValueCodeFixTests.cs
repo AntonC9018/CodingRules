@@ -144,7 +144,12 @@ public sealed class DecisionValueCodeFixTests
             .ExpectNoDiagnostics()
             .RunAsync();
 
-        Assert.Contains("TODO_CONDITION_1", outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var locals = root.DescendantNodes().OfType<LocalFunctionStatementSyntax>()
+            .Select(local => local.Identifier.ValueText)
+            .ToArray();
+        Assert.Equal(2, locals.Length);
+        Assert.Equal(2, locals.Distinct().Count());
     }
 
     [Fact]

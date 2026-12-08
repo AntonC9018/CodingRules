@@ -56,6 +56,12 @@ internal sealed class SentinelSummaries
         public int Work;
         public int Truncations;
     }
+    internal readonly struct WalkStats(int work, int truncations, int completed)
+    {
+        public int Work { get; } = work;
+        public int Truncations { get; } = truncations;
+        public int Completed { get; } = completed;
+    }
     public SentinelSummaries(Compilation compilation) { this.compilation = compilation; }
     public SentinelResult Get(SentinelHost host, SemanticModel model, CancellationToken token)
     {
@@ -66,6 +72,12 @@ internal sealed class SentinelSummaries
         result = Walk(host, model, walk, 0, token).Result;
         token.ThrowIfCancellationRequested();
         return walk.Truncations == 0 ? summaries.GetOrAdd(key, result) : result;
+    }
+    internal WalkStats MeasureWalk(SentinelHost host, SemanticModel model, CancellationToken token)
+    {
+        var walk = new WalkContext();
+        Walk(host, model, walk, 0, token);
+        return new WalkStats(walk.Work, walk.Truncations, walk.Completed.Count);
     }
     private Completed Walk(SentinelHost host, SemanticModel model, WalkContext walk, int depth, CancellationToken token)
     {

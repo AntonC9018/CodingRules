@@ -367,7 +367,7 @@ public sealed partial class FormattingReuseTests
     [Fact]
     public async Task LeavesCustomAsyncMethodAndLocalFunctionCompilableAndIdempotent()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TaskLike.cs.txt"));
+        var source = ConsumerFixture.Read("Formatting", "TaskLike.cs");
 
         var methodBody = TestSpan.Create("=> await Task.FromResult(\n        1)");
         var localBody = TestSpan.Create("=> await Task.FromResult(\n            2)");
@@ -471,7 +471,7 @@ public sealed partial class FormattingReuseTests
     [InlineData("RCS1016.UseBlockBody")]
     public async Task ExportedFixAllSkipsUnsafeDiagnosticsAndStillFixesSafeBodies(string? equivalenceKey)
     {
-        var fixture = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TaskLike.cs.txt"));
+        var fixture = ConsumerFixture.Read("Formatting", "TaskLike.cs");
         var source = fixture + "\n" + """
             class C
             {

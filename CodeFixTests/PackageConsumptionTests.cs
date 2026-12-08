@@ -6,109 +6,43 @@ namespace CodingRules;
 
 public sealed class PackageConsumptionTests
 {
-    [Fact]
-    public async Task AppliesPackagedUnchangedAssignmentFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedUnchangedAssignmentFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/UnchangedAssignment", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.UnchangedAssignment, "Consumer.cs", "CodeFixTests/Expected/UnchangedAssignment.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
+    [Theory]
+    [InlineData("UnchangedAssignment", DiagnosticIds.UnchangedAssignment)]
+    [InlineData("StringConcatenation", DiagnosticIds.StringConcatenation)]
+    [InlineData("Spans", DiagnosticIds.TransientTextInspection)]
+    [InlineData("Sentinels", DiagnosticIds.UncheckedHelperSentinel)]
+    [InlineData("NamedArguments", DiagnosticIds.NamedArgumentRoles)]
+    [InlineData("InlineCondition", DiagnosticIds.ExcessConditionChecks)]
+    [InlineData("ExplicitReturnDecision", DiagnosticIds.ExplicitReturnDecision)]
+    public Task AppliesPackagedFix(string consumer, string diagnosticId) =>
+        AssertPackagedFixes($"AppliesPackaged{consumer}Fix", (consumer, diagnosticId));
 
     [Fact]
-    public async Task AppliesPackagedStringConcatenationFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedStringConcatenationFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/StringConcatenation", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.StringConcatenation, "Consumer.cs", "CodeFixTests/Expected/StringConcatenation.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
-    [Fact]
-    public async Task AppliesPackagedSpanInspectionFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedSpanInspectionFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/Spans", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.TransientTextInspection, "Consumer.cs", "CodeFixTests/Expected/Spans.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
-    [Fact]
-    public async Task AppliesPackagedSentinelFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedSentinelFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/Sentinels", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.UncheckedHelperSentinel, "Consumer.cs", "CodeFixTests/Expected/Sentinels.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
-    [Fact]
-    public async Task AppliesPackagedNamedArgumentFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedNamedArgumentFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/NamedArguments", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.NamedArgumentRoles, "Consumer.cs", "CodeFixTests/Expected/NamedArguments.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
+    public Task AppliesPackagedStatementOperationFixes() =>
+        AssertPackagedFixes(
+            nameof(AppliesPackagedStatementOperationFixes),
+            ("StatementOperation0300", DiagnosticIds.NestedArgumentOperation),
+            ("StatementOperation0301", DiagnosticIds.UnnamedConditionalValue),
+            ("StatementOperation0302", DiagnosticIds.CombinedStatementOperations));
 
-    [Fact]
-    public async Task AppliesPackagedStatementOperationFixes()
+    private static async Task AssertPackagedFixes(
+        string testName,
+        params (string Consumer, string DiagnosticId)[] cases)
     {
         var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedStatementOperationFixes))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/StatementOperation0300", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.NestedArgumentOperation, "Consumer.cs", "CodeFixTests/Expected/StatementOperation0300.Fixed.cs.txt"))
-            .AddProjectConsumer("CodeFixTests/Consumers/StatementOperation0301", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.UnnamedConditionalValue, "Consumer.cs", "CodeFixTests/Expected/StatementOperation0301.Fixed.cs.txt"))
-            .AddProjectConsumer("CodeFixTests/Consumers/StatementOperation0302", consumer => consumer.ExpectCodeFix(
-                DiagnosticIds.CombinedStatementOperations, "Consumer.cs", "CodeFixTests/Expected/StatementOperation0302.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
+        var builder = new PackageConsumptionTestBuilder(testName)
+            .AddPackage("Package/CodingRules.Package.csproj");
 
-    [Fact]
-    public async Task AppliesPackagedInlineConditionFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(nameof(AppliesPackagedInlineConditionFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer("CodeFixTests/Consumers/InlineCondition",
-                consumer => consumer.ExpectCodeFix(
-                    diagnosticId: DiagnosticIds.ExcessConditionChecks,
-                    sourcePath: "Consumer.cs",
-                    expectedSourcePath: "CodeFixTests/Expected/InlineCondition.Fixed.cs.txt"))
-            .Build();
-        await tester.AssertAsync(test);
-    }
+        foreach (var (consumer, diagnosticId) in cases)
+        {
+            builder = builder.AddProjectConsumer(
+                $"CodeFixTests/Consumers/{consumer}",
+                c => c.ExpectCodeFix(
+                    diagnosticId,
+                    "Consumer.cs",
+                    $"CodeFixTests/Expected/{consumer}.Fixed.cs.txt"));
+        }
 
-    [Fact]
-    public async Task AppliesPackagedExplicitReturnDecisionFix()
-    {
-        var tester = await LocalNuGetPackageTester.CreateAsync();
-        var test = new PackageConsumptionTestBuilder(
-            nameof(AppliesPackagedExplicitReturnDecisionFix))
-            .AddPackage("Package/CodingRules.Package.csproj")
-            .AddProjectConsumer(
-                "CodeFixTests/Consumers/ExplicitReturnDecision",
-                consumer => consumer.ExpectCodeFix(
-                    diagnosticId: DiagnosticIds.ExplicitReturnDecision,
-                    sourcePath: "Consumer.cs",
-                    expectedSourcePath: "CodeFixTests/Expected/ExplicitReturnDecision.Fixed.cs.txt"))
-            .Build();
-
-        await tester.AssertAsync(test);
+        await tester.AssertAsync(builder.Build());
     }
 }

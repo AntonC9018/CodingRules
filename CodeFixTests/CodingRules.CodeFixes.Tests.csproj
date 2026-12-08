@@ -1,22 +1,12 @@
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.2">
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.3">
   <ItemGroup>
     <Compile Include="../TestSupport/*.cs" Link="TestSupport/%(Filename)%(Extension)" />
     <Compile Remove="Consumers/**/*.cs" />
-    <None Include="Consumers/CompoundPredicates/*.cs" Exclude="Consumers/CompoundPredicates/Program.cs"
-          Link="CompoundPredicates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/Computations/Findings.cs" Link="Computations/Findings.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/Computations/Accepted.cs" Link="Computations/Accepted.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/UnchangedAssignment/Consumer.cs" Link="UnchangedAssignment/Consumer.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/UnchangedAssignment/.editorconfig" Link="UnchangedAssignment/.editorconfig" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Expected/UnchangedAssignment.Fixed.cs.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/StringConcatenation/Consumer.cs" Link="StringConcatenation/Consumer.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/StringConcatenation/.editorconfig" Link="StringConcatenation/.editorconfig" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Expected/StringConcatenation.Fixed.cs.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/NamedArguments/Consumer.cs" Link="NamedArguments/Consumer.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/NamedArguments/.editorconfig" Link="NamedArguments/.editorconfig" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Expected/NamedArguments.Fixed.cs.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/ReviewedConditions/Findings.cs" Link="ReviewedConditions/Findings.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Consumers/Formatting/TaskLike.cs" Link="Fixtures/TaskLike.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Consumers/**/*.cs" Exclude="Consumers/**/Program.cs;Consumers/**/bin/**;Consumers/**/obj/**"
+          Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Consumers/**/.editorconfig"
+          Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Expected/*.Fixed.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Anton.SourceGeneration.PackageTesting" Version="1.0.0" />
     <PackageReference Include="Roslynator.Analyzers" Version="5.0.1" PrivateAssets="all" IncludeAssets="none" GeneratePathProperty="true" />
     <PackageReference Include="Roslynator.Formatting.Analyzers" Version="5.0.1" PrivateAssets="all" IncludeAssets="none" GeneratePathProperty="true" />

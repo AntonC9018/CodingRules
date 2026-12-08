@@ -141,12 +141,12 @@ public sealed class NamedArgumentClassificationTests
     public async Task NoGuessedExceptions(string call)
     {
         var arguments = TestSpan.Create(call.Substring(call.IndexOf('(')));
-        var source = """
+        var source = $$"""
             static class Math { public static int Max(int a,int b) => a; }
             static class Path { public static string Combine(string a,string b) => a; }
             static class Other { public static char Replace(char a,char b) => a; public static bool Equals(string a,string b) => false; }
-            class C { static void F() { CALL; } }
-            """.Replace("CALL", call);
+            class C { static void F() { {{call}}; } }
+            """;
 
         await FixCall(source.Mark(arguments), arguments).RunAsync();
     }

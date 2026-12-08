@@ -9,13 +9,13 @@ public sealed class StatementOperationNullableSuppressionTests
     [InlineData("\"source\"", "null", StatementOperationCodeFixProvider.ExpandKey)]
     public async Task ConditionalNameofExceptionArgumentsKeepBindingAndRuntime(string source, string target, params string[] keys)
     {
-        var code = """
+        var code = $$"""
             class C
             {
                 public static string Run()
                 {
-                    string? from = SOURCE;
-                    string? to = TARGET;
+                    string? from = {{source}};
+                    string? to = {{target}};
                     try
                     {
                         throw new System.ArgumentNullException(from == null ? nameof(from) : nameof(to));
@@ -26,7 +26,7 @@ public sealed class StatementOperationNullableSuppressionTests
                     }
                 }
             }
-            """.Replace("SOURCE", source).Replace("TARGET", target);
+            """;
 
         var test = Fixes.StatementOperations()
             .WithSource(code)
@@ -50,16 +50,16 @@ public sealed class StatementOperationNullableSuppressionTests
     [InlineData("null")]
     public async Task SuppressedNullableCallHasSavedBehaviorPreservingActions(string input)
     {
-        var code = """
+        var code = $$"""
             class C
             {
                 static string Use(string first, string second) => first + second;
                 public static string Run()
                 {
-                    return Use("prefix:", System.IO.Path.GetDirectoryName(INPUT)!);
+                    return Use("prefix:", System.IO.Path.GetDirectoryName({{input}})!);
                 }
             }
-            """.Replace("INPUT", input);
+            """;
 
         await Fixes.StatementOperations()
             .WithSource(code)

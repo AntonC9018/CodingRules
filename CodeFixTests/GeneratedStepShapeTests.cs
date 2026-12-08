@@ -300,7 +300,7 @@ public sealed class GeneratedStepShapeTests
     [InlineData("var values = notices.Where(notice => notice.Kind == \"omitted\").Select(notice => notice.Detail).ToList();")]
     public async Task ReviewedPilotShapesAreAccepted(string statement)
     {
-        var source = """
+        var source = $$"""
             using System.Collections.Generic;
             using System.IO;
             using System.Linq;
@@ -312,10 +312,10 @@ public sealed class GeneratedStepShapeTests
                 static void Assert(System.Collections.IEnumerable items) { }
                 public static void M(StringBuilder sb, Lesson lesson, string? sub, string path, List<Notice> notices, string registryName, string text)
                 {
-                    STATEMENT
+                    {{statement}}
                 }
             }
-            """.Replace("STATEMENT", statement);
+            """;
         await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
             .WithAdditionalAnalyzers([new InlineConditionAnalyzer(), .. RelatedAnalyzers.OfConditions()])
             .WithSource(source)
@@ -327,20 +327,20 @@ public sealed class GeneratedStepShapeTests
     [InlineData("parser.IsEmpty && name is not null && name.Length > 0")]
     public async Task ShortSimpleGuardsAreAccepted(string condition)
     {
-        var source = """
+        var source = $$"""
             public static class C
             {
                 public sealed class Parser { public bool IsEmpty => true; }
                 public static bool M(Parser parser, string? name)
                 {
-                    if (CONDITION)
+                    if ({{condition}})
                     {
                         return false;
                     }
                     return true;
                 }
             }
-            """.Replace("CONDITION", condition);
+            """;
         await Analyzers.For<InlineConditionAnalyzer>(Projects.CSharp12)
             .WithSource(source)
             .RunAsync();

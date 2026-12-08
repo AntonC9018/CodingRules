@@ -37,7 +37,7 @@ public sealed class NestedChainLambdaAnalyzerTests
 
     private static string Source(string expression)
     {
-        return """
+        return $$"""
             using System;
             using System.Linq;
             static class C
@@ -45,8 +45,8 @@ public sealed class NestedChainLambdaAnalyzerTests
                 static T Apply<T>(T value, Func<T, T> change) => value;
                 static int[] Apply(int[] value, Func<int, int> change) => value;
                 static int Count(int[] row) => row.Length;
-                static object M(int[][] rows) => EXPRESSION;
+                static object M(int[][] rows) => {{expression}};
             }
-            """.Replace("EXPRESSION", expression);
+            """;
     }
 }

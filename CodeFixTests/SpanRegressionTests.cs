@@ -10,32 +10,32 @@ public sealed class SpanRegressionTests
 {
     public static IEnumerable<object[]> LongConditionHosts()
     {
-        string[] hosts =
+        Func<string, string>[] hosts =
         [
-            "static bool F() { if (EXPR) return true; return false; }",
-            "static bool F() { var result = EXPR; return result; }",
-            "static bool F() { return EXPR; }",
-            "static bool F() => EXPR;",
-            "static bool Property => EXPR;",
-            "static bool Property { get { return EXPR; } }",
-            "static bool F() { bool Local() => EXPR; return Local(); }",
-            "static System.Func<bool> F() => () => EXPR;",
-            "static bool F() { bool result; result = EXPR; return result; }",
-            "static int F() => EXPR ? 1 : 0;",
-            "static bool F() { while (EXPR) return true; return false; }",
-            "static bool F() { for (; EXPR;) return true; return false; }",
-            "static bool F() { do { a = false; } while (EXPR); return a; }",
-            "static bool F() { try { return false; } catch (System.Exception) when (EXPR) { return true; } }",
-            "static bool F(int value) { switch (value) { case 0 when EXPR: return true; default: return false; } }",
-            "static bool field = EXPR;",
-            "static bool Property { get; } = EXPR;",
+            expr => $$"""static bool F() { if ({{expr}}) return true; return false; }""",
+            expr => $$"""static bool F() { var result = {{expr}}; return result; }""",
+            expr => $$"""static bool F() { return {{expr}}; }""",
+            expr => $$"""static bool F() => {{expr}};""",
+            expr => $$"""static bool Property => {{expr}};""",
+            expr => $$"""static bool Property { get { return {{expr}}; } }""",
+            expr => $$"""static bool F() { bool Local() => {{expr}}; return Local(); }""",
+            expr => $$"""static System.Func<bool> F() => () => {{expr}};""",
+            expr => $$"""static bool F() { bool result; result = {{expr}}; return result; }""",
+            expr => $$"""static int F() => {{expr}} ? 1 : 0;""",
+            expr => $$"""static bool F() { while ({{expr}}) return true; return false; }""",
+            expr => $$"""static bool F() { for (; {{expr}};) return true; return false; }""",
+            expr => $$"""static bool F() { do { a = false; } while ({{expr}}); return a; }""",
+            expr => $$"""static bool F() { try { return false; } catch (System.Exception) when ({{expr}}) { return true; } }""",
+            expr => $$"""static bool F(int value) { switch (value) { case 0 when {{expr}}: return true; default: return false; } }""",
+            expr => $$"""static bool field = {{expr}};""",
+            expr => $$"""static bool Property { get; } = {{expr}};""",
         ];
 
         foreach (var host in hosts)
         {
             foreach (var inspection in new[] { "text.Trim() == \"x\"", "text.Trim().Length > 0" })
             {
-                yield return [host.Replace("EXPR", inspection + " && a && b")];
+                yield return [host($"{inspection} && a && b")];
             }
         }
     }

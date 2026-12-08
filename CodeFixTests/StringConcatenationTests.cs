@@ -20,7 +20,7 @@ public sealed partial class StringConcatenationTests
     public async Task AliasQualifiedHolesReparseWithoutRedundantParentheses(string operand, string hole)
     {
         var span = TestSpan.Create($"{operand} + \"!\"");
-        var source = """
+        var source = $$"""
             using Alias = N;
             namespace N { public class C { public static string Value = "value"; } }
             public class C
@@ -28,9 +28,9 @@ public sealed partial class StringConcatenationTests
                 public static string Value = "value";
                 public static string Get() => Value;
                 static string Identity(string value) => value;
-                public static string Run() { string value = "value"; return OPERAND + "!"; }
+                public static string Run() { string value = "value"; return {{operand}} + "!"; }
             }
-            """.Replace("OPERAND", operand).Mark(span);
+            """.Mark(span);
 
         var outcome = await StringConcatenations()
             .WithSource(source)
@@ -194,7 +194,7 @@ public sealed partial class StringConcatenationTests
     [InlineData("observer[file + \".lock\"]")]
     public async Task LeavesCallerArgumentExpressionObservers(string expression)
     {
-        var source = """
+        var source = $$"""
             using System.Runtime.CompilerServices;
             class Observer
             {
@@ -203,10 +203,10 @@ public sealed partial class StringConcatenationTests
             }
             class C
             {
-                object M(string file, Observer observer) => EXPRESSION;
+                object M(string file, Observer observer) => {{expression}};
                 static string Use(string value, [CallerArgumentExpression("value")] string? source = null) => source!;
             }
-            """.Replace("EXPRESSION", expression);
+            """;
 
         await StringConcatenations()
             .WithSource(source)
@@ -260,7 +260,7 @@ public sealed partial class StringConcatenationTests
     [InlineData("string B(string file) => file +\n \".lock\"; Values Later() => new Values { \"observed\" };")]
     public async Task LeavesImplicitIndexerAndLaterCollectionCallerObservers(string members)
     {
-        var source = """
+        var source = $$"""
             using System;
             using System.Collections;
             using System.Runtime.CompilerServices;
@@ -275,9 +275,9 @@ public sealed partial class StringConcatenationTests
             }
             class C
             {
-                MEMBERS
+                {{members}}
             }
-            """.Replace("MEMBERS", members);
+            """;
 
         await StringConcatenations()
             .WithSource(source)

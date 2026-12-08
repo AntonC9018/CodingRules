@@ -18,7 +18,7 @@ public sealed partial class StringConcatenationTests
     public async Task PreservesLeftToRightEvaluationNullsAndExceptions(string expression, string expected)
     {
         var span = TestSpan.Create(expression);
-        var source = """
+        var source = $$"""
             using System;
             using System.Collections.Generic;
             public static class C
@@ -30,12 +30,12 @@ public sealed partial class StringConcatenationTests
                 {
                     trace.Clear();
                     string result;
-                    try { result = EXPRESSION; }
+                    try { result = {{expression}}; }
                     catch (InvalidOperationException) { result = "failed"; }
                     return string.Join("|", string.Join(",", trace), result);
                 }
             }
-            """.Replace("EXPRESSION", expression).Mark(span);
+            """.Mark(span);
 
         await StringConcatenations()
             .WithSource(source)
@@ -56,16 +56,16 @@ public sealed partial class StringConcatenationTests
     public async Task PreservesRegularVerbatimAndRawLiteralValues(string literal)
     {
         var span = TestSpan.Create($"{literal} + text + {literal}");
-        var source = """
+        var source = $$"""
             public static class C
             {
                 public static string Run()
                 {
                     string? text = null;
-                    return LITERAL + text + LITERAL;
+                    return {{literal}} + text + {{literal}};
                 }
             }
-            """.Replace("LITERAL", literal).Mark(span);
+            """.Mark(span);
 
         await StringConcatenations()
             .WithSource(source)
@@ -122,7 +122,7 @@ public sealed partial class StringConcatenationTests
     public async Task KeepsConcatenationInsideGatedAndShortCircuitingHandler(bool enabled, string expected)
     {
         var span = TestSpan.Create("Next() + \".lock\"");
-        var source = """
+        var source = $$"""
             using System.Collections.Generic;
             using System.Runtime.CompilerServices;
             [InterpolatedStringHandler]
@@ -141,11 +141,11 @@ public sealed partial class StringConcatenationTests
                 public static string Run()
                 {
                     Trace.Clear();
-                    Use(ENABLED, $"{Next() + ".lock"}{Later()}");
+                    Use({{(enabled ? "true" : "false")}}, $"{Next() + ".lock"}{Later()}");
                     return string.Join(",", Trace);
                 }
             }
-            """.Replace("ENABLED", enabled ? "true" : "false").Mark(span);
+            """.Mark(span);
 
         var test = StringConcatenations()
             .WithSource(source)
@@ -170,16 +170,16 @@ public sealed partial class StringConcatenationTests
     [InlineData("file + (file = \"changed\")", "filechanged")]
     public async Task PreservesReceiverGroupingAndComplexStringOperands(string expression, string expected)
     {
-        var source = """
+        var source = $$"""
             public static class C
             {
                 public static string Run()
                 {
                     string file = "file";
-                    return EXPRESSION;
+                    return {{expression}};
                 }
             }
-            """.Replace("EXPRESSION", expression);
+            """;
 
         await StringConcatenations()
             .WithSource(source)

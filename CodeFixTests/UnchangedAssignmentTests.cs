@@ -44,7 +44,7 @@ public sealed class UnchangedAssignmentTests
     public async Task PreservesBothOrientationsNullsAndReachedCalls(string expression)
     {
         var span = TestSpan.Create($"current = {expression}");
-        var source = """
+        var source = $$"""
             using System.Collections.Generic;
             public static class C
             {
@@ -52,7 +52,7 @@ public sealed class UnchangedAssignmentTests
                 static object? Next(object? value) { trace.Add(value?.ToString() ?? "null"); return "next"; }
                 static string Update(object? current, bool flag)
                 {
-                    current = EXPRESSION;
+                    current = {{expression}};
                     return current?.ToString() ?? "null";
                 }
                 public static string Run()
@@ -62,7 +62,7 @@ public sealed class UnchangedAssignmentTests
                     return string.Join("|", result, string.Join(",", trace));
                 }
             }
-            """.Replace("EXPRESSION", expression).Mark(span);
+            """.Mark(span);
 
         await UnchangedAssignments()
             .WithSource(source)
@@ -173,7 +173,7 @@ public sealed class UnchangedAssignmentTests
     public async Task KeepsConditionMutationBranchMutationAndExceptions(string body)
     {
         var span = TestSpan.Create("current = flag ? current : Next()");
-        var source = """
+        var source = $$"""
             using System;
             using System.Collections.Generic;
             public class C
@@ -182,7 +182,7 @@ public sealed class UnchangedAssignmentTests
                 bool flag;
                 readonly List<string> trace = new();
                 int Next() { trace.Add("next"); current = 20; if (flag) throw new Exception(); return 7; }
-                int Update() { BODY }
+                int Update() { {{body}} }
                 bool Decide() { trace.Add("condition"); current = 42; return flag; }
                 public static string Run()
                 {
@@ -200,7 +200,7 @@ public sealed class UnchangedAssignmentTests
                     return string.Join(",", results) + "|" + string.Join(",", c.trace) + "|" + c.current;
                 }
             }
-            """.Replace("BODY", body).Mark(span);
+            """.Mark(span);
 
         // Access through c is intentionally not a stable target; Update alone is fixed.
         await UnchangedAssignments()
@@ -363,9 +363,9 @@ public sealed class UnchangedAssignmentTests
                 class C
                 {
                     int M(int current, bool flag) => {{span}};
-                    MEMBER
+                    {{member}}
                 }
-                """.Replace("MEMBER", member))
+                """)
             .AllowCompilerErrors()
             .ExpectDiagnostic(UnchangedAssignmentAnalyzer.Rule, span);
 
@@ -490,13 +490,13 @@ public sealed class UnchangedAssignmentTests
     public async Task ProtectsCallerLinesInConstructorInitializersPrimaryBasesAndAttributes(string declaration, string observe, bool implicitLine)
     {
         var span = TestSpan.Create("current = flag ? current : 1");
-        var source = """
+        var source = $$"""
             using System;
             using System.Runtime.CompilerServices;
             public class C
             {
                 int M(int current, bool flag) => current = flag ? current : 1;
-                public static string Run() => (OBSERVE).ToString();
+                public static string Run() => ({{observe}}).ToString();
             }
             class Base
             {
@@ -508,8 +508,8 @@ public sealed class UnchangedAssignmentTests
                 public int Line { get; }
                 public ObserverAttribute([CallerLineNumber] int line = 0) { Line = line; }
             }
-            DECLARATION
-            """.Replace("OBSERVE", observe).Replace("DECLARATION", declaration).Mark(span);
+            {{declaration}}
+            """.Mark(span);
 
         var test = UnchangedAssignments().WithSource(source);
         if (implicitLine)
@@ -546,19 +546,19 @@ public sealed class UnchangedAssignmentTests
     public async Task ProtectsCallerLinesInConditionalIndexers(string attribute, string access, bool implicitLine)
     {
         var span = TestSpan.Create("current = flag ? current : 1");
-        var source = """
+        var source = $$"""
             using System.Runtime.CompilerServices;
             public class C
             {
                 int M(int current, bool flag) => current = flag ? current : 1;
-                static int? Read(Observer? observer) => ACCESS;
+                static int? Read(Observer? observer) => {{access}};
                 public static string Run() => Read(new Observer()) + "|" + (Read(null)?.ToString() ?? "null");
             }
             class Observer
             {
-                public int this[int index, ATTRIBUTE int line = 0] => line;
+                public int this[int index, {{attribute}} int line = 0] => line;
             }
-            """.Replace("ACCESS", access).Replace("ATTRIBUTE", attribute).Mark(span);
+            """.Mark(span);
 
         var expected = implicitLine ? "5|null" : attribute.Length == 0 ? "0|null" : "123|null";
         var test = UnchangedAssignments()

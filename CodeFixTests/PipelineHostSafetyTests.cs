@@ -7,8 +7,6 @@ namespace CodingRules;
 
 public sealed class PipelineHostSafetyTests
 {
-    private const string Prelude = "using System;using System.Linq;using System.Collections.Generic;class C{static int F(int x)=>x;";
-
     [Theory]
     [InlineData("static object M(int[] xs)=>xs.Select(x=>F(x)+1);")]
     [InlineData("object P=>new[]{1}.Select(x=>F(x)+1);")]
@@ -24,10 +22,10 @@ public sealed class PipelineHostSafetyTests
     [InlineData("static object M(object value)=>value switch{int[] xs when xs.Select(x=>F(x)+1).Any()=>xs,_=>value};")]
     public async Task AllHostsAcceptFormulasAndRetainNestedCallStageInvocation(string member)
     {
-        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(Prelude + member + "}").RunAsync();
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(PipelineSources.Prelude + member + "}").RunAsync();
 
         var test = Fixes.Pipelines()
-            .WithSource(Prelude + member.Replace("F(x)", "F(F(F(x)))") + "}")
+            .WithSource(PipelineSources.Prelude + member.Replace("F(x)", "F(F(F(x)))") + "}")
             .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule)
             .ExpectFixes(
                 PipelineAnalyzer.ProjectionRule,
@@ -53,7 +51,7 @@ public sealed class PipelineHostSafetyTests
     public async Task IndividualUnsafeMovesAreSilent(string imports,string body,string members)
     {
         await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
-            .WithSource(imports + Prelude + members + "static void M(){" + body + "}}")
+            .WithSource(imports + PipelineSources.Prelude + members + "static void M(){" + body + "}}")
             .RunAsync();
     }
 

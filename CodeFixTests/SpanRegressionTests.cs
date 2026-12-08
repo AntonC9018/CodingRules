@@ -94,14 +94,20 @@ public sealed class SpanRegressionTests
     }
 
     [Theory]
-    [InlineData("CR0201")]
-    [InlineData("CR0203")]
-    public async Task DisabledConditionReasonUsesActualDriverPrecedence(string disabled)
+    [InlineData(nameof(InlineConditionAnalyzer.ExcessRule))]
+    [InlineData(nameof(InlineConditionAnalyzer.OperationsRule))]
+    public async Task DisabledConditionReasonUsesActualDriverPrecedence(string disabledRule)
     {
+        var disabled = disabledRule switch
+        {
+            nameof(InlineConditionAnalyzer.ExcessRule) => InlineConditionAnalyzer.ExcessRule,
+            nameof(InlineConditionAnalyzer.OperationsRule) => InlineConditionAnalyzer.OperationsRule,
+            _ => throw new ArgumentOutOfRangeException(nameof(disabledRule)),
+        };
         var trim = TestSpan.Create("text.Trim()");
 
         await Fixes.Spans()
-            .WithEditorConfig($"root = true\n[*.cs]\ndotnet_diagnostic.{disabled}.severity = none\n")
+            .WithSeverity(disabled, ReportDiagnostic.Suppress)
             .WithSource($"class C {{ bool F(string text, bool a, bool b) => {trim} == \"x\" && a && b; }}")
             .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
             .Fix(SpanTextAnalyzer.Rule).On(trim)
@@ -114,7 +120,7 @@ public sealed class SpanRegressionTests
     public async Task DisabledMixedReasonDoesNotHideExposedLongConditionConflict()
     {
         await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
-            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0200.severity = none\n")
+            .WithSeverity(InlineConditionAnalyzer.MixedRule, ReportDiagnostic.Suppress)
             .WithSource("class C { bool F(string text, bool a, bool b) => text.Trim() == \"x\" && a || b; }")
             .RunAsync();
     }

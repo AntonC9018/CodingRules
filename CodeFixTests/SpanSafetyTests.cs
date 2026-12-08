@@ -112,7 +112,9 @@ public sealed class SpanSafetyTests
             """;
 
         var outcome = await Fixes.Spans()
-            .WithEditorConfig("root=true\n[*.cs]\nindent_style=space\nindent_size=2\nend_of_line=lf\n")
+            .WithOption("indent_style", "space")
+            .WithOption("indent_size", "2")
+            .WithOption("end_of_line", "lf")
             .WithSource(source)
             .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
             .Fix(SpanTextAnalyzer.Rule).On(trim)
@@ -152,7 +154,7 @@ public sealed class SpanSafetyTests
     public async Task SeverityAndGeneratedCodeUseNormalAnalyzerDriverConfiguration()
     {
         await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
-            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0700.severity = none\n")
+            .WithSeverity(ReportDiagnostic.Suppress)
             .WithSource("class C { int F(string text) => text.Trim().Length; }")
             .RunAsync();
 
@@ -162,7 +164,7 @@ public sealed class SpanSafetyTests
 
         var trim = TestSpan.Create("text.Trim()");
         await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
-            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0700.severity = suggestion\n")
+            .WithSeverity(ReportDiagnostic.Info)
             .WithSource($"class C {{ int F(string text) => {trim}.Length; }}")
             .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim, DiagnosticSeverity.Info)
             .RunAsync();

@@ -101,9 +101,11 @@ public sealed class InlineConditionFormattingTests
     {
         var condition = TestSpan.Create("a && b && c && d");
         var source = $"class C\r\n{{\r\n    bool M(bool a, bool b, bool c, bool d) => {condition};\r\n}}\r\n";
-        const string config = "root = true\n[*]\nindent_style = tab\nindent_size = 4\nend_of_line = lf\ncsharp_new_line_before_open_brace = none\n";
         var outcome = await Fixes.InlineConditions()
-            .WithEditorConfig(config)
+            .WithOption("indent_style", "tab")
+            .WithOption("indent_size", "4")
+            .WithOption("end_of_line", "lf")
+            .WithOption("csharp_new_line_before_open_brace", "none")
             .WithSource(source)
             .ExpectDiagnostic(InlineConditionAnalyzer.ExcessRule, condition)
             .ExpectFixes(

@@ -164,14 +164,14 @@ public sealed class StatementOperationClassificationTests
     }
 
     [Theory]
-    [InlineData("dotnet_diagnostic.CR0301.severity = none", "CR0300")]
-    [InlineData("dotnet_diagnostic.CR0300.severity = none", "CR0301")]
-    public async Task DisabledHigherReasonExposesEnabledReason(string options, string expected)
+    [InlineData(nameof(StatementOperationAnalyzer.ConditionalRule), nameof(StatementOperationAnalyzer.NestedRule))]
+    [InlineData(nameof(StatementOperationAnalyzer.NestedRule), nameof(StatementOperationAnalyzer.ConditionalRule))]
+    public async Task DisabledHigherReasonExposesEnabledReason(string disabledRule, string expectedRule)
     {
         await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
-            .WithEditorConfig("root = true\n[*.cs]\n" + options)
+            .WithSeverity(Rule(disabledRule), ReportDiagnostic.Suppress)
             .WithSource(Prelude + "static int M(bool flag) => Use(flag ? 1 : 2); }")
-            .ExpectDiagnostic(expected)
+            .ExpectDiagnostic(Rule(expectedRule))
             .RunAsync();
     }
 
@@ -221,4 +221,11 @@ public sealed class StatementOperationClassificationTests
         Assert.Single(all.Where(item => item.IsSuppressed));
         Assert.Single(all.Where(item => !item.IsSuppressed));
     }
+
+    private static DiagnosticDescriptor Rule(string name) => name switch
+    {
+        nameof(StatementOperationAnalyzer.ConditionalRule) => StatementOperationAnalyzer.ConditionalRule,
+        nameof(StatementOperationAnalyzer.NestedRule) => StatementOperationAnalyzer.NestedRule,
+        _ => throw new ArgumentOutOfRangeException(nameof(name)),
+    };
 }

@@ -216,12 +216,12 @@ public sealed class OverloadConfigurationAnalyzerTests : AnalyzerPolicyTests<Ove
         const string source = "class WidgetSetup { void Save(int input, int output) { } void Save(int input, string output) { } }";
 
         await Analyzers.For<OverloadConfigurationAnalyzer>(Project)
-            .WithEditorConfig("is_global = true\nbuild_property.CodingRulesBuilderSuffixes = Builder, Setup\n")
+            .WithBuildProperty("CodingRulesBuilderSuffixes", "Builder, Setup")
             .WithSource(source)
             .RunAsync();
 
         await Analyzers.For<OverloadConfigurationAnalyzer>(Project)
-            .WithEditorConfig("is_global = true\nbuild_property.CodingRulesBuilderSuffixes = Factory\n")
+            .WithBuildProperty("CodingRulesBuilderSuffixes", "Factory")
             .WithSource(source)
             .ExpectDiagnosticCount(Rule, 2)
             .RunAsync();
@@ -310,7 +310,7 @@ public sealed class OverloadConfigurationAnalyzerTests : AnalyzerPolicyTests<Ove
         var findings = ConsumerFixture.Read("OverloadConfiguration", "Findings.cs");
         var outcome = await Analyzers.For<OverloadConfigurationAnalyzer>(Project)
             .WithAdditionalAnalyzers(new ContractParameterAnalyzer())
-            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR1000.severity = none\n")
+            .WithSeverity(ContractParameterAnalyzer.Rule, ReportDiagnostic.Suppress)
             .WithSource(findings)
             .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("OverloadConfiguration", "Accepted.cs"))
             .ExpectDiagnostics(FindingMarkers.Read(findings))

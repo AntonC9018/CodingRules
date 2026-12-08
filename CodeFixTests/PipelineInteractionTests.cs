@@ -55,16 +55,25 @@ public sealed class PipelineInteractionTests
     }
 
     [Theory]
-    [InlineData("CR0400", "CR0300")]
-    [InlineData("CR0300", "CR0400")]
+    [InlineData(DiagnosticIds.ComposedProjection, DiagnosticIds.NestedArgumentOperation)]
+    [InlineData(DiagnosticIds.NestedArgumentOperation, DiagnosticIds.ComposedProjection)]
     public async Task DisablingOneFamilyLeavesTheOtherEnabled(string disabled, string reported)
     {
+        var disabledRule = Rule(disabled);
+        var reportedRule = Rule(reported);
         await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
             .WithAdditionalAnalyzers(RelatedAnalyzers.OfPipelines())
-            .WithEditorConfig($"root = true\n[*.cs]\ndotnet_diagnostic.{disabled}.severity = none\n")
+            .WithSeverity(disabledRule, ReportDiagnostic.Suppress)
             .WithSource("using System.Linq;class C{static int F(int x)=>x;static object M(int[] xs)=>xs.Select(x=>F(F(F(x))));}")
-            .ExpectDiagnostic(reported)
+            .ExpectDiagnostic(reportedRule)
             .RunAsync();
+
+        static DiagnosticDescriptor Rule(string id) => id switch
+        {
+            DiagnosticIds.ComposedProjection => PipelineAnalyzer.ProjectionRule,
+            DiagnosticIds.NestedArgumentOperation => StatementOperationAnalyzer.NestedRule,
+            _ => throw new ArgumentOutOfRangeException(nameof(id), id, null),
+        };
     }
 
     [Fact]

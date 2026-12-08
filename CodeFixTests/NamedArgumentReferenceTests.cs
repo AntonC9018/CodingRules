@@ -72,7 +72,10 @@ public sealed class NamedArgumentReferenceTests
         Assert.Equal("M:P.#ctor(System.Int32,System.Int32)", id);
 
         await Analyzers.For<NamedArgumentAnalyzer>(consumerProject)
-            .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = ExternalProducer::" + id.Replace("#", "%23"))
+            .WithOption(
+                NamedArgumentAnalyzer.Rule,
+                "allow_positional_arguments",
+                "ExternalProducer::" + id.Replace("#", "%23"))
             .WithSource("class C { static object F() => new P(1,2); }")
             .RunAsync();
     }
@@ -108,7 +111,7 @@ public sealed class NamedArgumentReferenceTests
 
         await Fixes.NamedArguments()
             .InProject(project)
-            .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = PolicyLibrary::" + id)
+            .WithOption(NamedArgumentAnalyzer.Rule, "allow_positional_arguments", "PolicyLibrary::" + id)
             .WithSource(source)
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
             .ExpectFixes(NamedArgumentAnalyzer.Rule, arguments, NamedArgumentCodeFixProvider.Key)

@@ -214,7 +214,9 @@ public sealed class SentinelRewriteTests
         var outcome = await FixForwardAsync(
             source,
             call,
-            editorConfig: "root=true\n[*.cs]\nindent_style=space\nindent_size=2\n");
+            test => test
+                .WithOption("indent_style", "space")
+                .WithOption("indent_size", "2"));
         var root = (await outcome.Document.GetSyntaxRootAsync())!;
         var locals = root.DescendantNodes().OfType<VariableDeclaratorSyntax>()
             .Select(variable => variable.Identifier.ValueText)
@@ -275,12 +277,17 @@ public sealed class SentinelRewriteTests
         return Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview).WithSource(source);
     }
 
-    private static async Task<TestOutcome> FixForwardAsync(string source, TestSpan span, string? editorConfig = null)
+    private static async Task<TestOutcome> FixForwardAsync(
+        string source,
+        TestSpan span,
+        Func<
+            CodeFixTestBuilder<PrimitiveSentinelAnalyzer, PrimitiveSentinelCodeFixProvider, DefaultVerifier>,
+            CodeFixTestBuilder<PrimitiveSentinelAnalyzer, PrimitiveSentinelCodeFixProvider, DefaultVerifier>>? configure = null)
     {
         var test = Fixes.Sentinels().WithSource(source);
-        if (editorConfig is not null)
+        if (configure is not null)
         {
-            test = test.WithEditorConfig(editorConfig);
+            test = configure(test);
         }
 
         return await test

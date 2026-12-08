@@ -34,10 +34,10 @@ public sealed class CompoundPredicateIntegrationTests
     }
 
     [Theory]
-    [InlineData("warning", DiagnosticSeverity.Warning)]
-    [InlineData("error", DiagnosticSeverity.Error)]
-    [InlineData("none", null)]
-    public async Task SeverityIsIndependentOfExistingPipelineRules(string severity, DiagnosticSeverity? expected)
+    [InlineData(ReportDiagnostic.Warn, DiagnosticSeverity.Warning)]
+    [InlineData(ReportDiagnostic.Error, DiagnosticSeverity.Error)]
+    [InlineData(ReportDiagnostic.Suppress, null)]
+    public async Task SeverityIsIndependentOfExistingPipelineRules(ReportDiagnostic severity, DiagnosticSeverity? expected)
     {
         var nested = TestSpan.Create("Read(Read(id))");
         var projection = TestSpan.Create($"id => new Item({nested})");
@@ -45,7 +45,7 @@ public sealed class CompoundPredicateIntegrationTests
 
         var test = Analyzers.For<CompoundPredicateAnalyzer>(Projects.Preview)
             .WithAdditionalAnalyzers(RelatedAnalyzers.OfCompoundPredicates())
-            .WithEditorConfig($"root = true\n[*.cs]\ndotnet_diagnostic.CR0403.severity = {severity}\n")
+            .WithSeverity(severity)
             .WithSource($$"""
                 using System.Linq;
                 class C

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -33,8 +34,10 @@ public sealed class PipelineHostSafetyTests
                 span: null,
                 PipelineCodeFixProvider.ExtractKey,
                 PipelineCodeFixProvider.BlockKey);
-        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).OnSingle());
-        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle());
+        var extracted = await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).OnSingle());
+        var expanded = await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle());
+        Assert.Equal(4, Regex.Matches(extracted.Text, @"\bF\(").Count);
+        Assert.Equal(4, Regex.Matches(expanded.Text, @"\bF\(").Count);
     }
 
     [Theory]
@@ -126,8 +129,8 @@ public sealed class PipelineHostSafetyTests
         await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).On(projection));
     }
 
-    private static async Task ExpectClean(CodeFixChain<DefaultVerifier> chain)
+    private static Task<TestOutcome> ExpectClean(CodeFixChain<DefaultVerifier> chain)
     {
-        await chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
+        return chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
     }
 }

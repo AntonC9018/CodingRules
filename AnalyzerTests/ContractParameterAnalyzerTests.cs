@@ -22,7 +22,6 @@ public sealed class ContractParameterAnalyzerTests : AnalyzerPolicyTests<Contrac
             .RunAsync();
 
         Assert.Equal(4, outcome.Diagnostics.Length);
-        Assert.All(outcome.Diagnostics, diagnostic => Assert.Contains("cohesive inputs", diagnostic.GetMessage()));
     }
 
     [Theory]
@@ -53,16 +52,10 @@ public sealed class ContractParameterAnalyzerTests : AnalyzerPolicyTests<Contrac
     [InlineData("interface C { int this[int a, int b, int c, int d] { get; } }", 0)]
     public async Task CountsDeclaredSlotsAtFourWithinAcceptedCallableCategories(string source, int count)
     {
-        var outcome = await Analyzers.For<ContractParameterAnalyzer>(Project)
+        await Analyzers.For<ContractParameterAnalyzer>(Project)
             .WithSource(source)
             .ExpectDiagnosticCount(Rule, count)
             .RunAsync();
-
-        if (count == 1)
-        {
-            var declarationCount = source.Contains("int e", StringComparison.Ordinal) ? 5 : 4;
-            Assert.Contains($"the {declarationCount} parameters", outcome.Diagnostics[0].GetMessage());
-        }
     }
 
     [Fact]

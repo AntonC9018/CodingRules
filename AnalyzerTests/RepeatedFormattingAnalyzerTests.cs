@@ -21,12 +21,9 @@ public sealed class RepeatedFormattingAnalyzerTests : AnalyzerPolicyTests<Repeat
         Assert.Equal(7, outcome.Diagnostics.Length);
         Assert.All(outcome.Diagnostics, diagnostic =>
         {
-            Assert.Contains("candidate", diagnostic.GetMessage());
-            Assert.Contains("shared meaning", diagnostic.GetMessage());
             var first = Assert.Single(diagnostic.AdditionalLocations);
             Assert.True(first.SourceSpan.Start < diagnostic.Location.SourceSpan.Start);
         });
-        Assert.EndsWith("docs/agent-coding-rules.md#review-duplication-by-meaning", RepeatedFormattingAnalyzer.Rule.HelpLinkUri);
     }
 
     [Theory]

@@ -190,8 +190,8 @@ public sealed partial class FormattingReuseTests
                 """)
             .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, captured)
             .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, line)
-            .ExpectFixes(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, captured)
-            .ExpectFixes(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, line)
+            .ExpectNoFix(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, captured)
+            .ExpectNoFix(InitializerCallLayoutAnalyzer.ChoppedArgumentRule, line)
             .RunAsync();
     }
 }

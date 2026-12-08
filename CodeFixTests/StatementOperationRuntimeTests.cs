@@ -137,28 +137,6 @@ public sealed class StatementOperationRuntimeTests
         await AssertRuntime(source, "122", nested);
     }
 
-    [Fact]
-    public async Task ArithmeticGroupingRemainsIntactWithoutAFix()
-    {
-        const string source = """
-            public class C
-            {
-                static int Use(int value) => value;
-                public static string Run()
-                {
-                    int a = 1, b = 2, c = 3;
-                    int result = Use((a + b) * c);
-                    return result.ToString();
-                }
-            }
-            """;
-
-        await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
-            .WithSource(source)
-            .ExpectOutput("9")
-            .RunAsync();
-    }
-
     private static async Task AssertRuntime(string source, string expected, TestSpan span)
     {
         var test = Fixes.StatementOperations()

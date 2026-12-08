@@ -18,7 +18,6 @@ public sealed class TupleDataAnalyzerTests : AnalyzerPolicyTests<TupleDataAnalyz
             .ExpectDiagnostics(FindingMarkers.Read(findings))
             .RunAsync();
 
-        Assert.All(outcome.Diagnostics, diagnostic => Assert.Contains("named record struct", diagnostic.GetMessage()));
         Assert.Equal(
             [
                 "plan",

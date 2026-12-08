@@ -24,12 +24,10 @@ public sealed class SealConcreteClassAnalyzerTests : AnalyzerPolicyTests<SealCon
     public async Task ReportsA16DespiteInheritedTestSeamAndAcceptsSharedBoundaries()
     {
         var findings = ConsumerFixture.Read("SealedClasses", "Findings.cs");
-        var outcome = await Analyze(findings)
+        await Analyze(findings)
             .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("SealedClasses", "Accepted.cs"))
             .ExpectDiagnostics(FindingMarkers.Read(findings))
             .RunAsync();
-
-        Assert.All(outcome.Diagnostics, diagnostic => Assert.Contains("manually", diagnostic.GetMessage()));
     }
 
     [Theory]

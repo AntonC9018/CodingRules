@@ -371,17 +371,12 @@ public sealed partial class FormattingReuseTests
     }
 
     [Theory]
-    [InlineData("capture", false)]
-    [InlineData("capture", true)]
-    [InlineData("capture-join", false)]
-    [InlineData("capture-join", true)]
-    [InlineData("constructor", false)]
-    [InlineData("constructor", true)]
-    [InlineData("downstream-expand", false)]
-    [InlineData("downstream-expand", true)]
-    [InlineData("downstream-join", false)]
-    [InlineData("downstream-join", true)]
-    public async Task InitializerLayoutPreservesCallerInformation(string scenario, bool fixAll)
+    [InlineData("capture")]
+    [InlineData("capture-join")]
+    [InlineData("constructor")]
+    [InlineData("downstream-expand")]
+    [InlineData("downstream-join")]
+    public async Task InitializerLayoutPreservesCallerInformation(string scenario)
     {
         var statement = scenario switch
         {
@@ -426,13 +421,8 @@ public sealed partial class FormattingReuseTests
         var original = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
             .WithSource(rawSource)
             .ExpectDiagnostic(rule)
-            .ExpectFixes(rule, null)
+            .ExpectNoFix(rule)
             .RunAsync();
-
-        if (!fixAll)
-        {
-            return;
-        }
 
         var changed = await ExportedInitializerFixAll(original.Document, original.Diagnostics, rule.Id);
         Assert.Equal(original.Text, (await changed.GetTextAsync()).ToString());

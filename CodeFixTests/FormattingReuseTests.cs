@@ -353,7 +353,7 @@ public sealed partial class FormattingReuseTests
             .WithSource(source)
             .ExpectCompiles()
             .ExpectDiagnostic("RCS1016")
-            .ExpectFixes("RCS1016", span: null)
+            .ExpectNoFix("RCS1016")
             .RunAsync();
 
         var suppressed = await FormattingFixes()
@@ -377,8 +377,8 @@ public sealed partial class FormattingReuseTests
             .ExpectCompiles()
             .ExpectDiagnostic(Rcs1016, methodBody)
             .ExpectDiagnostic(Rcs1016, localBody)
-            .ExpectFixes(Rcs1016, methodBody)
-            .ExpectFixes(Rcs1016, localBody)
+            .ExpectNoFix(Rcs1016, methodBody)
+            .ExpectNoFix(Rcs1016, localBody)
             .RunAsync();
 
         var suppressed = await FormattingFixes()

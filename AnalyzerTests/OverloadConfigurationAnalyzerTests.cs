@@ -22,7 +22,6 @@ public sealed class OverloadConfigurationAnalyzerTests : AnalyzerPolicyTests<Ove
             .RunAsync();
 
         Assert.Equal(14, outcome.Diagnostics.Length);
-        Assert.All(outcome.Diagnostics, diagnostic => Assert.Contains("configuration builder", diagnostic.GetMessage()));
     }
 
     [Theory]

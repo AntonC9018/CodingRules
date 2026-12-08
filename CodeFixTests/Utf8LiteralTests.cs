@@ -96,7 +96,7 @@ public sealed class Utf8LiteralTests
         await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
             .WithSource(source)
             .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule)
-            .ExpectFixes(Utf8LiteralAnalyzer.Rule, null)
+            .ExpectNoFix(Utf8LiteralAnalyzer.Rule)
             .RunAsync();
     }
 
@@ -186,7 +186,7 @@ public sealed class Utf8LiteralTests
         await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.CSharp12)
             .WithSource(source)
             .ExpectDiagnostic(Utf8LiteralAnalyzer.Rule)
-            .ExpectFixes(Utf8LiteralAnalyzer.Rule, null)
+            .ExpectNoFix(Utf8LiteralAnalyzer.Rule)
             .RunAsync();
     }
 

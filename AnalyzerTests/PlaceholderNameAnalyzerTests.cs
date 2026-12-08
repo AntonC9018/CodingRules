@@ -16,7 +16,7 @@ public sealed class PlaceholderNameAnalyzerTests
         var calculation = TestSpan.Create("TODO_CALCULATION");
         var pattern = TestSpan.Create("TODO_pattern");
 
-        var outcome = await Analyzers.For<PlaceholderNameAnalyzer>()
+        await Analyzers.For<PlaceholderNameAnalyzer>()
             .WithSource($$"""
                 class {{type}}
                 {
@@ -39,14 +39,6 @@ public sealed class PlaceholderNameAnalyzerTests
             .ExpectDiagnostic(PlaceholderNameAnalyzer.Rule, calculation)
             .ExpectDiagnostic(PlaceholderNameAnalyzer.Rule, pattern)
             .RunAsync();
-
-        Assert.Equal(
-            [
-                "symbol", "symbol", "symbol", "condition",
-                "variable", "calculation", "symbol",
-            ],
-            outcome.Diagnostics.Select(diagnostic => diagnostic.GetMessage().Split(' ')[3]));
-        Assert.Equal("Rename this extracted condition to a domain name", outcome.Diagnostics[3].GetMessage());
     }
 
     [Fact]

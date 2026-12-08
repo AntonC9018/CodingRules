@@ -114,8 +114,8 @@ public sealed class FluentChainLayoutTests
             .WithSource(source)
             .ExpectDiagnostic(FluentChainLayoutAnalyzer.Rule, dot1)
             .ExpectDiagnostic(FluentChainLayoutAnalyzer.Rule, dot2)
-            .ExpectFixes(FluentChainLayoutAnalyzer.Rule, dot1)
-            .ExpectFixes(FluentChainLayoutAnalyzer.Rule, dot2)
+            .ExpectNoFix(FluentChainLayoutAnalyzer.Rule, dot1)
+            .ExpectNoFix(FluentChainLayoutAnalyzer.Rule, dot2)
             .RunAsync();
     }
 
@@ -130,7 +130,7 @@ public sealed class FluentChainLayoutTests
             .WithSource(source)
             .ExpectDiagnostic(FluentChainLayoutAnalyzer.Rule, dot1)
             .ExpectDiagnostic(FluentChainLayoutAnalyzer.Rule, dot2)
-            .ExpectFixes(FluentChainLayoutAnalyzer.Rule, dot1)
+            .ExpectNoFix(FluentChainLayoutAnalyzer.Rule, dot1)
             .RunAsync();
     }
 }

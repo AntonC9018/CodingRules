@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -9,32 +10,32 @@ public sealed class SpanRegressionTests
 {
     public static IEnumerable<object[]> LongConditionHosts()
     {
-        string[] hosts =
+        Func<string, string>[] hosts =
         [
-            "static bool F() { if (EXPR) return true; return false; }",
-            "static bool F() { var result = EXPR; return result; }",
-            "static bool F() { return EXPR; }",
-            "static bool F() => EXPR;",
-            "static bool Property => EXPR;",
-            "static bool Property { get { return EXPR; } }",
-            "static bool F() { bool Local() => EXPR; return Local(); }",
-            "static System.Func<bool> F() => () => EXPR;",
-            "static bool F() { bool result; result = EXPR; return result; }",
-            "static int F() => EXPR ? 1 : 0;",
-            "static bool F() { while (EXPR) return true; return false; }",
-            "static bool F() { for (; EXPR;) return true; return false; }",
-            "static bool F() { do { a = false; } while (EXPR); return a; }",
-            "static bool F() { try { return false; } catch (System.Exception) when (EXPR) { return true; } }",
-            "static bool F(int value) { switch (value) { case 0 when EXPR: return true; default: return false; } }",
-            "static bool field = EXPR;",
-            "static bool Property { get; } = EXPR;",
+            expr => $$"""static bool F() { if ({{expr}}) return true; return false; }""",
+            expr => $$"""static bool F() { var result = {{expr}}; return result; }""",
+            expr => $$"""static bool F() { return {{expr}}; }""",
+            expr => $$"""static bool F() => {{expr}};""",
+            expr => $$"""static bool Property => {{expr}};""",
+            expr => $$"""static bool Property { get { return {{expr}}; } }""",
+            expr => $$"""static bool F() { bool Local() => {{expr}}; return Local(); }""",
+            expr => $$"""static System.Func<bool> F() => () => {{expr}};""",
+            expr => $$"""static bool F() { bool result; result = {{expr}}; return result; }""",
+            expr => $$"""static int F() => {{expr}} ? 1 : 0;""",
+            expr => $$"""static bool F() { while ({{expr}}) return true; return false; }""",
+            expr => $$"""static bool F() { for (; {{expr}};) return true; return false; }""",
+            expr => $$"""static bool F() { do { a = false; } while ({{expr}}); return a; }""",
+            expr => $$"""static bool F() { try { return false; } catch (System.Exception) when ({{expr}}) { return true; } }""",
+            expr => $$"""static bool F(int value) { switch (value) { case 0 when {{expr}}: return true; default: return false; } }""",
+            expr => $$"""static bool field = {{expr}};""",
+            expr => $$"""static bool Property { get; } = {{expr}};""",
         ];
 
         foreach (var host in hosts)
         {
             foreach (var inspection in new[] { "text.Trim() == \"x\"", "text.Trim().Length > 0" })
             {
-                yield return [host.Replace("EXPR", inspection + " && a && b")];
+                yield return [host($"{inspection} && a && b")];
             }
         }
     }
@@ -93,14 +94,20 @@ public sealed class SpanRegressionTests
     }
 
     [Theory]
-    [InlineData("CR0201")]
-    [InlineData("CR0203")]
-    public async Task DisabledConditionReasonUsesActualDriverPrecedence(string disabled)
+    [InlineData(nameof(InlineConditionAnalyzer.ExcessRule))]
+    [InlineData(nameof(InlineConditionAnalyzer.OperationsRule))]
+    public async Task DisabledConditionReasonUsesActualDriverPrecedence(string disabledRule)
     {
+        var disabled = disabledRule switch
+        {
+            nameof(InlineConditionAnalyzer.ExcessRule) => InlineConditionAnalyzer.ExcessRule,
+            nameof(InlineConditionAnalyzer.OperationsRule) => InlineConditionAnalyzer.OperationsRule,
+            _ => throw new ArgumentOutOfRangeException(nameof(disabledRule)),
+        };
         var trim = TestSpan.Create("text.Trim()");
 
         await Fixes.Spans()
-            .WithEditorConfig($"root = true\n[*.cs]\ndotnet_diagnostic.{disabled}.severity = none\n")
+            .WithSeverity(disabled, ReportDiagnostic.Suppress)
             .WithSource($"class C {{ bool F(string text, bool a, bool b) => {trim} == \"x\" && a && b; }}")
             .ExpectDiagnostic(SpanTextAnalyzer.Rule, trim)
             .Fix(SpanTextAnalyzer.Rule).On(trim)
@@ -113,7 +120,7 @@ public sealed class SpanRegressionTests
     public async Task DisabledMixedReasonDoesNotHideExposedLongConditionConflict()
     {
         await Analyzers.For<SpanTextAnalyzer>(Projects.CSharp12)
-            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0200.severity = none\n")
+            .WithSeverity(InlineConditionAnalyzer.MixedRule, ReportDiagnostic.Suppress)
             .WithSource("class C { bool F(string text, bool a, bool b) => text.Trim() == \"x\" && a || b; }")
             .RunAsync();
     }
@@ -152,7 +159,10 @@ public sealed class SpanRegressionTests
             .RunAsync();
 
         Assert.StartsWith("7:InspectTextLength::Run:", outcome.OriginalOutput);
-        Assert.Contains("InspectTextLength2", outcome.Text);
+        var generated = (await outcome.Document.GetSyntaxRootAsync())!
+            .DescendantNodes().OfType<MethodDeclarationSyntax>().Select(method => method.Identifier.ValueText).ToArray();
+        Assert.Single(generated);
+        Assert.NotEqual("InspectTextLength", generated[0]);
         Assert.Equal(otherSource, await outcome.GetTextAsync("Other.cs"));
         var compilation = (await outcome.Document.Project.GetCompilationAsync())!;
         Assert.Empty(compilation.GetDiagnostics().Where(
@@ -160,10 +170,10 @@ public sealed class SpanRegressionTests
     }
 
     [Theory]
-    [InlineData("class Base { protected static int InspectTextLength(string text) => 7; }", "Base", "static int P = \" a \".Trim().Length;", "InspectTextLength2")]
-    [InlineData("class Base<T> { protected static int InspectTextLength(string text) => 7; }", "Base<int>", "static int P { get; } = \" a \".Trim().Length;", "InspectTextLength2")]
-    [InlineData("class Base { protected static bool InspectTextEquals(string text) => false; }", "Base", "static bool P = \" a \".Trim() == \"a\";", "InspectTextEquals2")]
-    public async Task InheritedNamesDoNotLeaveInitializerWarningWithoutAction(string prefix, string baseType, string member, string name)
+    [InlineData("class Base { protected static int InspectTextLength(string text) => 7; }", "Base", "static int P = \" a \".Trim().Length;", "InspectTextLength")]
+    [InlineData("class Base<T> { protected static int InspectTextLength(string text) => 7; }", "Base<int>", "static int P { get; } = \" a \".Trim().Length;", "InspectTextLength")]
+    [InlineData("class Base { protected static bool InspectTextEquals(string text) => false; }", "Base", "static bool P = \" a \".Trim() == \"a\";", "InspectTextEquals")]
+    public async Task InheritedNamesDoNotLeaveInitializerWarningWithoutAction(string prefix, string baseType, string member, string inheritedName)
     {
         var trim = TestSpan.Create("\" a \".Trim()");
         var source = (prefix + " class C : " + baseType + " { " + member + " }").Mark(trim);
@@ -176,7 +186,14 @@ public sealed class SpanRegressionTests
             .ExpectNoDiagnostics()
             .RunAsync();
 
-        Assert.Contains(name, outcome.Text);
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var derivedMethods = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(type => type.Identifier.ValueText == "C")
+            .Members.OfType<MethodDeclarationSyntax>()
+            .Select(method => method.Identifier.ValueText)
+            .ToArray();
+        Assert.Single(derivedMethods);
+        Assert.NotEqual(inheritedName, derivedMethods[0]);
         var compilation = (await outcome.Document.Project.GetCompilationAsync())!;
         Assert.Empty(compilation.GetDiagnostics().Where(
             item => item.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning));

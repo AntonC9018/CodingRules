@@ -1,3 +1,5 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -6,8 +8,6 @@ namespace CodingRules;
 
 public sealed class PipelineHostSafetyTests
 {
-    private const string Prelude = "using System;using System.Linq;using System.Collections.Generic;class C{static int F(int x)=>x;";
-
     [Theory]
     [InlineData("static object M(int[] xs)=>xs.Select(x=>F(x)+1);")]
     [InlineData("object P=>new[]{1}.Select(x=>F(x)+1);")]
@@ -23,18 +23,20 @@ public sealed class PipelineHostSafetyTests
     [InlineData("static object M(object value)=>value switch{int[] xs when xs.Select(x=>F(x)+1).Any()=>xs,_=>value};")]
     public async Task AllHostsAcceptFormulasAndRetainNestedCallStageInvocation(string member)
     {
-        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(Prelude + member + "}").RunAsync();
+        await Analyzers.For<PipelineAnalyzer>(Projects.Preview).WithSource(PipelineSources.Prelude + member + "}").RunAsync();
 
         var test = Fixes.Pipelines()
-            .WithSource(Prelude + member.Replace("F(x)", "F(F(F(x)))") + "}")
+            .WithSource(PipelineSources.Prelude + member.Replace("F(x)", "F(F(F(x)))") + "}")
             .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule)
             .ExpectFixes(
                 PipelineAnalyzer.ProjectionRule,
                 span: null,
                 PipelineCodeFixProvider.ExtractKey,
                 PipelineCodeFixProvider.BlockKey);
-        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).OnSingle());
-        await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle());
+        var extracted = await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.ExtractKey).OnSingle());
+        var expanded = await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle());
+        await AssertRetainsThreeStageChainAsync(extracted.Document);
+        await AssertRetainsThreeStageChainAsync(expanded.Document);
     }
 
     [Theory]
@@ -50,7 +52,7 @@ public sealed class PipelineHostSafetyTests
     public async Task IndividualUnsafeMovesAreSilent(string imports,string body,string members)
     {
         await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
-            .WithSource(imports + Prelude + members + "static void M(){" + body + "}}")
+            .WithSource(imports + PipelineSources.Prelude + members + "static void M(){" + body + "}}")
             .RunAsync();
     }
 
@@ -126,8 +128,35 @@ public sealed class PipelineHostSafetyTests
         await ExpectClean(test.Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).On(projection));
     }
 
-    private static async Task ExpectClean(CodeFixChain<DefaultVerifier> chain)
+    private static Task<TestOutcome> ExpectClean(CodeFixChain<DefaultVerifier> chain)
     {
-        await chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
+        return chain.ExpectCompiles().ExpectNoDiagnostics().RunAsync();
+    }
+
+    private static async Task AssertRetainsThreeStageChainAsync(Document document)
+    {
+        var root = (await document.GetSyntaxRootAsync())!;
+        var calls = root.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Where(call => call.Expression is IdentifierNameSyntax { Identifier.ValueText: "F" })
+            .ToArray();
+        Assert.Equal(3, calls.Length);
+
+        var locals = root.DescendantNodes()
+            .OfType<VariableDeclaratorSyntax>()
+            .Where(variable => variable.Initializer is not null)
+            .ToDictionary(variable => variable.Identifier.ValueText, variable => variable.Initializer!.Value);
+
+        int StageDepth(ExpressionSyntax expression) => expression switch
+        {
+            InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "F" } } call =>
+                1 + StageDepth(Assert.Single(call.ArgumentList.Arguments).Expression),
+            IdentifierNameSyntax { Identifier.ValueText: "x" } => 0,
+            IdentifierNameSyntax identifier when locals.TryGetValue(identifier.Identifier.ValueText, out var init) =>
+                StageDepth(init),
+            _ => -100,
+        };
+
+        Assert.Equal(3, calls.Max(StageDepth));
     }
 }

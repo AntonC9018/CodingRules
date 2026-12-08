@@ -20,17 +20,15 @@ public sealed partial class FormattingReuseTests
 
     private static readonly string GlobalConfig = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CodingRules.globalconfig"));
 
-    private static string EditorConfig(string? extra = null)
-    {
-        var body = string.Join("\n", GlobalConfig.Split('\n').Where(line =>
+    // Roslyn Testing populates CompilationOptions.SpecificDiagnosticOptions for every analyzer
+    // rule, which shadows globalconfig severities; load it as root .editorconfig so its
+    // severities apply and chained WithOption/WithSeverity calls merge cleanly on top.
+    private static readonly string GlobalConfigAsEditorConfig = "root = true\n[*]\n"
+        + string.Join("\n", GlobalConfig.Split('\n').Where(line =>
             !line.StartsWith("is_global", StringComparison.Ordinal)
             && !line.StartsWith("global_level", StringComparison.Ordinal)));
-        return extra is null
-            ? $"root = true\n[*]\n{body}"
-            : $"root = true\n[*]\n{body}\n{extra}";
-    }
 
-    private static AnalyzerTestBuilder<LeadingBooleanOperatorAnalyzer, DefaultVerifier> FormattingAnalyzers(string? extraConfig = null)
+    private static AnalyzerTestBuilder<LeadingBooleanOperatorAnalyzer, DefaultVerifier> FormattingAnalyzers()
     {
         return Analyzers.For<LeadingBooleanOperatorAnalyzer>(Projects.Preview)
             .WithAdditionalAnalyzers(
@@ -38,11 +36,10 @@ public sealed partial class FormattingReuseTests
                 new UseBlockBodyOrExpressionBodyAnalyzer(),
                 new UnsafeExpressionBodySuppressor(),
                 new InitializerCallLayoutAnalyzer())
-            .WithEditorConfig(EditorConfig(extraConfig));
+            .WithEditorConfig(GlobalConfigAsEditorConfig);
     }
 
-    private static CodeFixTestBuilder<LeadingBooleanOperatorAnalyzer, LeadingBooleanOperatorCodeFixProvider, DefaultVerifier> FormattingFixes(
-        string? extraConfig = null)
+    private static CodeFixTestBuilder<LeadingBooleanOperatorAnalyzer, LeadingBooleanOperatorCodeFixProvider, DefaultVerifier> FormattingFixes()
     {
         return Fixes.For<LeadingBooleanOperatorAnalyzer, LeadingBooleanOperatorCodeFixProvider>(Projects.Preview)
             .WithAdditionalAnalyzers(
@@ -54,7 +51,7 @@ public sealed partial class FormattingReuseTests
                 new AccessorListCodeFixProvider(),
                 new ExpressionBodyCodeFixProvider(),
                 new InitializerCallLayoutCodeFixProvider())
-            .WithEditorConfig(EditorConfig(extraConfig));
+            .WithEditorConfig(GlobalConfigAsEditorConfig);
     }
 
     [Fact]
@@ -127,7 +124,7 @@ public sealed partial class FormattingReuseTests
     public async Task LeavesAcceptedOrUnsafeBooleanTrivia(string expression)
     {
         await Analyzers.For<LeadingBooleanOperatorAnalyzer>(Projects.Preview)
-            .WithEditorConfig(EditorConfig())
+            .WithEditorConfig(GlobalConfigAsEditorConfig)
             .WithSource($"class C {{ bool M(bool a, bool b) => {expression}; }}")
             .RunAsync();
     }
@@ -265,9 +262,13 @@ public sealed partial class FormattingReuseTests
         };
         var source = ("class C\n{\n" + member + "\n}").Replace("    ", indentation).Replace("\n", lineBreak);
         var style = indentation == "\t" ? "tab" : "space";
-        var size = indentation == "\t" ? 4 : indentation.Length;
+        var size = indentation == "\t" ? "4" : indentation.Length.ToString();
         var endOfLine = lineBreak == "\r\n" ? "crlf" : "lf";
-        var outcome = await FormattingFixes($"indent_style = {style}\nindent_size = {size}\ntab_width = 4\nend_of_line = {endOfLine}\n")
+        var outcome = await FormattingFixes()
+            .WithOption("indent_style", style)
+            .WithOption("indent_size", size)
+            .WithOption("tab_width", "4")
+            .WithOption("end_of_line", endOfLine)
             .WithSource(source)
             .Fix("RCS1016").OnEach()
             .ExpectCompiles()
@@ -349,11 +350,11 @@ public sealed partial class FormattingReuseTests
 
         // The bundled fixer loses arrow trivia: these bodies must stay excluded.
         await Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
-            .WithEditorConfig(EditorConfig())
+            .WithEditorConfig(GlobalConfigAsEditorConfig)
             .WithSource(source)
             .ExpectCompiles()
             .ExpectDiagnostic("RCS1016")
-            .ExpectFixes("RCS1016", span: null)
+            .ExpectNoFix("RCS1016")
             .RunAsync();
 
         var suppressed = await FormattingFixes()
@@ -367,18 +368,18 @@ public sealed partial class FormattingReuseTests
     [Fact]
     public async Task LeavesCustomAsyncMethodAndLocalFunctionCompilableAndIdempotent()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TaskLike.cs.txt"));
+        var source = ConsumerFixture.Read("Formatting", "TaskLike.cs");
 
         var methodBody = TestSpan.Create("=> await Task.FromResult(\n        1)");
         var localBody = TestSpan.Create("=> await Task.FromResult(\n            2)");
         await Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
-            .WithEditorConfig(EditorConfig())
+            .WithEditorConfig(GlobalConfigAsEditorConfig)
             .WithSource(source.Mark(methodBody).Mark(localBody))
             .ExpectCompiles()
             .ExpectDiagnostic(Rcs1016, methodBody)
             .ExpectDiagnostic(Rcs1016, localBody)
-            .ExpectFixes(Rcs1016, methodBody)
-            .ExpectFixes(Rcs1016, localBody)
+            .ExpectNoFix(Rcs1016, methodBody)
+            .ExpectNoFix(Rcs1016, localBody)
             .RunAsync();
 
         var suppressed = await FormattingFixes()
@@ -471,7 +472,7 @@ public sealed partial class FormattingReuseTests
     [InlineData("RCS1016.UseBlockBody")]
     public async Task ExportedFixAllSkipsUnsafeDiagnosticsAndStillFixesSafeBodies(string? equivalenceKey)
     {
-        var fixture = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TaskLike.cs.txt"));
+        var fixture = ConsumerFixture.Read("Formatting", "TaskLike.cs");
         var source = fixture + "\n" + """
             class C
             {
@@ -482,7 +483,7 @@ public sealed partial class FormattingReuseTests
             }
             """;
         var unsuppressed = await Analyzers.For<UseBlockBodyOrExpressionBodyAnalyzer>(Projects.Preview)
-            .WithEditorConfig(EditorConfig())
+            .WithEditorConfig(GlobalConfigAsEditorConfig)
             .WithSource(source)
             .ExpectDiagnosticCount(Rcs1016, 4)
             .RunAsync();
@@ -619,14 +620,16 @@ public sealed partial class FormattingReuseTests
     public async Task ConsumerCanOverrideSeverityAndMustResolveConflictingFormatterOption()
     {
         const string source = "class C\n{\n    public int Value\n    {\n        get;\n        init;\n    }\n}";
-        await FormattingFixes("csharp_preserve_single_line_blocks = false\n")
+        await FormattingFixes()
+            .WithOption("csharp_preserve_single_line_blocks", "false")
             .WithSource(source)
             .ExpectDiagnostic("RCS0042")
             .Fix("RCS0042").OnSingle()
             .ExpectDiagnostic("RCS0042")
             .RunAsync();
 
-        var supported = await FormattingFixes("csharp_preserve_single_line_blocks = true\n")
+        var supported = await FormattingFixes()
+            .WithOption("csharp_preserve_single_line_blocks", "true")
             .WithSource(source)
             .ExpectDiagnostic("RCS0042")
             .Fix("RCS0042").OnSingle()
@@ -634,11 +637,13 @@ public sealed partial class FormattingReuseTests
             .RunAsync();
 
         var formatted = await Formatter.FormatAsync(supported.Document);
-        await FormattingAnalyzers("csharp_preserve_single_line_blocks = true\n")
+        await FormattingAnalyzers()
+            .WithOption("csharp_preserve_single_line_blocks", "true")
             .WithSource((await formatted.GetTextAsync()).ToString())
             .RunAsync();
 
-        await FormattingAnalyzers("dotnet_diagnostic.RCS0042.severity = none\n")
+        await FormattingAnalyzers()
+            .WithSeverity("RCS0042", ReportDiagnostic.Suppress)
             .WithSource(source)
             .RunAsync();
     }

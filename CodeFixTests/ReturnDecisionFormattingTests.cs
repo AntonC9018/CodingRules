@@ -46,7 +46,7 @@ public sealed class ReturnDecisionFormattingTests
             "}\r\n");
 
         await Fixes.For<NestedReturnDecisionAnalyzer, NestedReturnDecisionCodeFixProvider>(Projects.CSharp12)
-            .WithEditorConfig("root = true\n\n[*]\nend_of_line = lf\n")
+            .WithOption("end_of_line", "lf")
             .WithSource(testCode)
             .ExpectDiagnostic(NestedReturnDecisionAnalyzer.BooleanRule, check)
             .WithFixedCode(fixedCode)
@@ -119,7 +119,7 @@ public sealed class ReturnDecisionFormattingTests
             .WithFixedCode(fixedCode);
         if (setting is not null)
         {
-            test = test.WithEditorConfig($"root = true\n\n[*]\nend_of_line = {setting}\n");
+            test = test.WithOption("end_of_line", setting);
         }
 
         await test.RunAsync();

@@ -53,7 +53,7 @@ public sealed class SingleConstructionArgumentTests
 
     private static string Source(string expression)
     {
-        return """
+        return $$"""
             record Item(int Value, int[] Values);
             record Pair(Item Left, Item Right);
             class C
@@ -68,9 +68,9 @@ public sealed class SingleConstructionArgumentTests
                 public static string Run()
                 {
                     calls = 0;
-                    return EXPRESSION;
+                    return {{expression}};
                 }
             }
-            """.Replace("EXPRESSION", expression);
+            """;
     }
 }

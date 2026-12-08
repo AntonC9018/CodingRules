@@ -85,17 +85,17 @@ public sealed class PipelineRuntimeTests
     [InlineData("ToImmutableDictionary")]
     public async Task MaterializerKeysComparersDuplicateExceptionsAndDisposal(string method)
     {
-        var source = """
+        var source = $$$"""
             using System; using System.Linq; using System.Collections.Generic; using System.Collections.Immutable;
             class C { static List<string> trace=new();
               sealed class Comparer:IEqualityComparer<int>{public bool Equals(int a,int b){trace.Add("eq"+a+":"+b);return a==b;}public int GetHashCode(int a){trace.Add("hash"+a);return a;}}
               static IEnumerable<int> Source(){try{trace.Add("start");yield return 1;yield return 1;}finally{trace.Add("dispose");}}
               static int Key(int x){trace.Add("key"+x);return x;}
               static IEqualityComparer<int> GetComparer(){trace.Add("comparer");return new Comparer();}
-              public static string Run(){trace.Clear();try{var result=Source().METHOD(x=>Key(x),GetComparer());trace.Add("done");}catch(ArgumentException){trace.Add("duplicate");}return string.Join("|",trace);}
+              public static string Run(){trace.Clear();try{var result=Source().{{{method}}}(x=>Key(x),GetComparer());trace.Add("done");}catch(ArgumentException){trace.Add("duplicate");}return string.Join("|",trace);}
             }
             """;
-        await Same(source.Replace("METHOD", method), PipelineCodeFixProvider.SelectorsKey, PipelineAnalyzer.SelectorsRule);
+        await Same(source, PipelineCodeFixProvider.SelectorsKey, PipelineAnalyzer.SelectorsRule);
     }
 
     [Theory]

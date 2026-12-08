@@ -118,10 +118,10 @@ public sealed class NamedArgumentPolicyTests
         var symbol = (IMethodSymbol)model!.GetSymbolInfo(owner).Symbol!;
         var id = DocumentationCommentId.CreateDeclarationId(symbol.OriginalDefinition)!;
         var entry = symbol.ContainingAssembly.Name + "::" + id.Replace("%", "%25").Replace("#", "%23").Replace(";", "%3B").Replace("|", "%7C");
-        var config = "root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = malformed | Bad::M:%ZZ | " + entry + " | M:*\n";
+        static string AllowValue(string target) => "malformed | Bad::M:%ZZ | " + target + " | M:*";
 
         var configured = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
-            .WithEditorConfig(config)
+            .WithOption(NamedArgumentAnalyzer.Rule, "allow_positional_arguments", AllowValue(entry))
             .WithSource(source)
             .RunAsync();
         Assert.True(configured.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider
@@ -135,8 +135,9 @@ public sealed class NamedArgumentPolicyTests
 
         if (id.Contains('~'))
         {
+            var truncated = symbol.ContainingAssembly.Name + "::" + id.Substring(0, id.IndexOf('~'));
             await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
-                .WithEditorConfig(config.Replace(entry, symbol.ContainingAssembly.Name + "::" + id.Substring(0, id.IndexOf('~'))))
+                .WithOption(NamedArgumentAnalyzer.Rule, "allow_positional_arguments", AllowValue(truncated))
                 .WithSource(source.Mark(arguments))
                 .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
                 .RunAsync();
@@ -204,7 +205,7 @@ public sealed class NamedArgumentPolicyTests
         Assert.Contains("I#M", id);
 
         var raw = await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
-            .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + id)
+            .WithOption(NamedArgumentAnalyzer.Rule, "allow_positional_arguments", compilation.Assembly.Name + "::" + id)
             .WithSource(source.Mark(arguments))
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
             .RunAsync();
@@ -215,7 +216,7 @@ public sealed class NamedArgumentPolicyTests
 
         var encoded = id.Replace("#", "%23");
         var configured = await Fixes.NamedArguments()
-            .WithEditorConfig("root=true\n[*.cs]\ndotnet_code_quality.CR0500.allow_positional_arguments = " + compilation.Assembly.Name + "::" + encoded)
+            .WithOption(NamedArgumentAnalyzer.Rule, "allow_positional_arguments", compilation.Assembly.Name + "::" + encoded)
             .WithSource(source.Mark(arguments))
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, arguments)
             .Fix(NamedArgumentAnalyzer.Rule).On(arguments)

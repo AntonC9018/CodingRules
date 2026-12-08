@@ -9,10 +9,13 @@ namespace CodingRules;
 public sealed class NamedArgumentReturnConstructionTests
 {
     [Theory]
-    [InlineData("error", false, 4)]
-    [InlineData("none", false, 0)]
-    [InlineData("warning", true, 0)]
-    public async Task SharedReturnFixtureHonorsSeverityAndGeneratedCode(string severity, bool generated, int expected)
+    [InlineData(ReportDiagnostic.Error, false, 4)]
+    [InlineData(ReportDiagnostic.Suppress, false, 0)]
+    [InlineData(ReportDiagnostic.Warn, true, 0)]
+    public async Task SharedReturnFixtureHonorsSeverityAndGeneratedCode(
+        ReportDiagnostic severity,
+        bool generated,
+        int expected)
     {
         var source = ConsumerFixture.Read("NamedArguments", "Consumer.cs");
         if (generated)
@@ -21,7 +24,8 @@ public sealed class NamedArgumentReturnConstructionTests
         }
 
         var test = Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
-            .WithEditorConfig(Config(severity))
+            .WithEditorConfig(ConsumerEditorConfig())
+            .WithSeverity(NamedArgumentAnalyzer.Rule, severity)
             .WithSource(source);
         for (var index = 0; index < expected; index++)
         {
@@ -35,7 +39,7 @@ public sealed class NamedArgumentReturnConstructionTests
     public async Task PinnedA9AndOrdinaryReturnShareThePackagedRegression()
     {
         var test = Fixes.NamedArguments()
-            .WithEditorConfig(Config("warning"))
+            .WithEditorConfig(ConsumerEditorConfig())
             .WithSource(ConsumerFixture.Read("NamedArguments", "Consumer.cs"))
             .ExpectCompiles()
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, DiagnosticSeverity.Warning)
@@ -133,11 +137,11 @@ public sealed class NamedArgumentReturnConstructionTests
         Assert.Contains("Scope: scope.ToString().ToLowerInvariant()", outcome.Text);
     }
 
-    private static string Config(string severity)
+    private static string ConsumerEditorConfig()
     {
+        // RoslynTesting compiles the test assembly as TestProject rather than Consumer.
         return ConsumerFixture.Read("NamedArguments", ".editorconfig")
-            .Replace("Consumer::", "TestProject::")
-            .Replace("CR0500.severity = warning", "CR0500.severity = " + severity);
+            .Replace("Consumer::", "TestProject::");
     }
 
     private static async Task<string[]> ReturnBindings(Document document)

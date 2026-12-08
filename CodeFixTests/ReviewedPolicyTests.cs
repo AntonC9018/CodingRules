@@ -6,14 +6,17 @@ namespace CodingRules;
 public sealed class ReviewedPolicyTests
 {
     [Theory]
-    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 }; }")]
-    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 + 2 + 3 }; }")]
-    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1); return value; } }")]
-    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1+2+3); return value; } }")]
-    public async Task RecordUpdatesAndLookupCastsRetainInnerOperationChecks(string source)
+    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 }; }", 0)]
+    [InlineData("record C(int State) { C M(C frame) => frame with { State = 1 + 2 + 3 }; }", 0)]
+    [InlineData("record C(int State) { static int Use(int x) => x; C M(C frame) => frame with { State = Use(Use(Use(1))) }; }", 1)]
+    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1); return value; } }", 0)]
+    [InlineData("class C { object Get(int x) => x; string M() { var value = (string)Get(1 + 2 + 3); return value; } }", 0)]
+    [InlineData("class C { static int Use(int x) => x; object Get(int x) => x; string M() { var value = (string)Get(Use(Use(1))); return value; } }", 1)]
+    public async Task RecordUpdatesAndLookupCastsRetainInnerOperationChecks(string source, int expectedCount)
     {
         await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
             .WithSource(source)
+            .ExpectDiagnosticCount(StatementOperationAnalyzer.NestedRule, expectedCount)
             .RunAsync();
     }
 

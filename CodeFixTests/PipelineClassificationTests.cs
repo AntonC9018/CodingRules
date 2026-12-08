@@ -8,8 +8,6 @@ namespace CodingRules;
 
 public sealed class PipelineClassificationTests
 {
-    private const string Prelude = "using System; using System.Linq; using System.Collections.Generic; using System.Collections.Immutable; class C { static int F(int x)=>x; sealed record Item(int Id, int Name); ";
-
     [Theory]
     [InlineData("xs.Select(x=>x)")]
     [InlineData("xs.Select(x=>x+1)")]
@@ -34,7 +32,7 @@ public sealed class PipelineClassificationTests
     public async Task SimpleLinearAndIndependentStagesAreAllowed(string expression)
     {
         await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
-            .WithSource(Prelude + "static int Get()=>1; static object M(int[] xs)=>" + expression + "; }")
+            .WithSource(PipelineSources.Prelude + "static int Get()=>1; static object M(int[] xs)=>" + expression + "; }")
             .RunAsync();
     }
 
@@ -47,7 +45,7 @@ public sealed class PipelineClassificationTests
     [InlineData("xs.Select(x=>new Box { A=F(F(F(x))), B=x })")]
     public async Task ComposedExpressionsHaveSavedSourceFixes(string expression)
     {
-        var source = Prelude + "sealed class Box { public int A { get; set; } public int B { get; set; } } static object M(int[] xs)=>" + expression + "; }";
+        var source = PipelineSources.Prelude + "sealed class Box { public int A { get; set; } public int B { get; set; } } static object M(int[] xs)=>" + expression + "; }";
         await Fixes.Pipelines()
             .WithSource(source)
             .ExpectDiagnostic(PipelineAnalyzer.ProjectionRule)
@@ -83,7 +81,7 @@ public sealed class PipelineClassificationTests
     {
         var outcome = await Fixes.Pipelines()
             .WithAdditionalAnalyzers(new StatementOperationAnalyzer())
-            .WithSource(Prelude + "static object M(int[] xs)=>xs.Select(x=>F(F(F(x)))+1); }")
+            .WithSource(PipelineSources.Prelude + "static object M(int[] xs)=>xs.Select(x=>F(F(F(x)))+1); }")
             .Fix(PipelineAnalyzer.ProjectionRule, PipelineCodeFixProvider.BlockKey).OnSingle()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
@@ -119,7 +117,7 @@ public sealed class PipelineClassificationTests
     public async Task ActualMaterializerOverloadMatrix(string expression)
     {
         var outcome = await Fixes.Pipelines()
-            .WithSource(Prelude + "static object M(int[] xs)=>" + expression + "; }")
+            .WithSource(PipelineSources.Prelude + "static object M(int[] xs)=>" + expression + "; }")
             .ExpectDiagnostic(PipelineAnalyzer.SelectorsRule)
             .Fix(PipelineAnalyzer.SelectorsRule).OnSingle()
             .ExpectCompiles()
@@ -141,7 +139,7 @@ public sealed class PipelineClassificationTests
     public async Task ExplicitSelectorsAndUnprovedIdentityFastPathsAreAllowed(string expression)
     {
         await Analyzers.For<PipelineAnalyzer>(Projects.Preview)
-            .WithSource(Prelude + "static object M(int[] xs,IEnumerable<KeyValuePair<int,int>> pairs)=>" + expression + "; }")
+            .WithSource(PipelineSources.Prelude + "static object M(int[] xs,IEnumerable<KeyValuePair<int,int>> pairs)=>" + expression + "; }")
             .RunAsync();
     }
 

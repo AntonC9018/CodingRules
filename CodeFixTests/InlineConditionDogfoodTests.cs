@@ -8,12 +8,132 @@ public sealed class InlineConditionDogfoodTests
 {
     public static IEnumerable<object[]> ReferenceCases()
     {
-        yield return new object[] { "class C { void M(string lowered) { if (lowered.StartsWith(\"sent\", System.StringComparison.Ordinal) || lowered.StartsWith(\"applied\", System.StringComparison.Ordinal) || lowered.StartsWith(\"https://\", System.StringComparison.Ordinal) || lowered.StartsWith(\"mail seems broken\", System.StringComparison.Ordinal)) { } } }", "CR0204", false };
-        yield return new object[] { "class C { void M(byte[] bytes) { var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF; } }", "CR0201", false };
-        yield return new object[] { "class C { void M(string? rowPath, string key) { if (rowPath is not null && string.Equals(rowPath.Replace('\\\\', '/'), key.Replace('\\\\', '/'), System.StringComparison.OrdinalIgnoreCase)) { System.Console.WriteLine(true); } } }", "CR0203", false };
-        yield return new object[] { "class C { void M(bool wasQuoted, string value) { var needsQuotes = wasQuoted || value.Contains(',') || value.Contains('\"') || value.Contains('\\r') || value.Contains('\\n'); } }", "CR0201", false };
-        yield return new object[] { "class C { void M(System.Text.Json.JsonElement root) { if (root.TryGetProperty(\"field\", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String) { System.Console.WriteLine(value); } } }", "CR0203", true };
-        yield return new object[] { "class C { void M() { System.Func<string, bool> filter = static name => !name.EndsWith(\".aux\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".log\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".out\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".fls\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".fdb_latexmk\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".xdv\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".synctex.gz\", System.StringComparison.OrdinalIgnoreCase) && !name.EndsWith(\".bak\", System.StringComparison.OrdinalIgnoreCase); } }", "CR0204", false };
+        // Repeated StartsWith chain in an if-condition (CR0204).
+        yield return
+        [
+            """
+            class C
+            {
+                void M(string lowered)
+                {
+                    if (lowered.StartsWith("sent", System.StringComparison.Ordinal)
+                        || lowered.StartsWith("applied", System.StringComparison.Ordinal)
+                        || lowered.StartsWith("https://", System.StringComparison.Ordinal)
+                        || lowered.StartsWith("mail seems broken", System.StringComparison.Ordinal))
+                    {
+                    }
+                }
+            }
+            """,
+            "CR0204",
+            false,
+        ];
+
+        // Multi-byte UTF-8 BOM check assigned to a local (CR0201).
+        yield return
+        [
+            """
+            class C
+            {
+                void M(byte[] bytes)
+                {
+                    var hasBom = bytes.Length >= 3
+                        && bytes[0] == 0xEF
+                        && bytes[1] == 0xBB
+                        && bytes[2] == 0xBF;
+                }
+            }
+            """,
+            "CR0201",
+            false,
+        ];
+
+        // Null guard combined with transforming string.Equals calls (CR0203).
+        yield return
+        [
+            """
+            class C
+            {
+                void M(string? rowPath, string key)
+                {
+                    if (rowPath is not null
+                        && string.Equals(
+                            rowPath.Replace('\\', '/'),
+                            key.Replace('\\', '/'),
+                            System.StringComparison.OrdinalIgnoreCase))
+                    {
+                        System.Console.WriteLine(true);
+                    }
+                }
+            }
+            """,
+            "CR0203",
+            false,
+        ];
+
+        // CSV quoting predicate with 5 clauses (CR0201).
+        yield return
+        [
+            """
+            class C
+            {
+                void M(bool wasQuoted, string value)
+                {
+                    var needsQuotes = wasQuoted
+                        || value.Contains(',')
+                        || value.Contains('"')
+                        || value.Contains('\r')
+                        || value.Contains('\n');
+                }
+            }
+            """,
+            "CR0201",
+            false,
+        ];
+
+        // TryGetProperty out-variable used inside the branch (flow-preserving CR0203).
+        yield return
+        [
+            """
+            class C
+            {
+                void M(System.Text.Json.JsonElement root)
+                {
+                    if (root.TryGetProperty("field", out var value)
+                        && value.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        System.Console.WriteLine(value);
+                    }
+                }
+            }
+            """,
+            "CR0203",
+            true,
+        ];
+
+        // Static lambda filtering build artifacts via repeated EndsWith calls (CR0204).
+        yield return
+        [
+            """
+            class C
+            {
+                void M()
+                {
+                    System.Func<string, bool> filter = static name =>
+                        !name.EndsWith(".aux", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".log", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".out", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".fls", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".fdb_latexmk", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".xdv", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".synctex.gz", System.StringComparison.OrdinalIgnoreCase)
+                        && !name.EndsWith(".bak", System.StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            """,
+            "CR0204",
+            false,
+        ];
     }
 
     [Theory]

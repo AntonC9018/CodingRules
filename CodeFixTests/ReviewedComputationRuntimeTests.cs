@@ -156,16 +156,14 @@ public sealed class ReviewedComputationRuntimeTests
                 public static string Run()
                 {
                     Events = "";
-                    Enabled = ENABLED;
-                    AppendEnabled = APPEND_ENABLED;
+                    Enabled = {{(enabled ? "true" : "false")}};
+                    AppendEnabled = {{(appendEnabled ? "true" : "false")}};
                     var list = new ListStringBuilder();
                     list.Append($"value:{Use({{call}})}");
                     return Events;
                 }
             }
             """;
-        source = source.Replace("APPEND_ENABLED", appendEnabled ? "true" : "false")
-            .Replace("ENABLED", enabled ? "true" : "false");
 
         await Fixes.StatementOperations()
             .WithSource(source)

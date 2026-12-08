@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -55,24 +56,21 @@ public sealed class InlineConditionClassificationTests
     }
 
     [Theory]
-    [InlineData("(int.Parse(text) > 0 && ready) || b > 0", "CR0200", "CR0203")]
-    [InlineData("text.StartsWith(\"a\") || text.StartsWith(\"b\") || text.StartsWith(\"c\")", "CR0204", "CR0201")]
+    [InlineData("(int.Parse(text) > 0 && ready) || b > 0", DiagnosticIds.MixedConditionOperators, DiagnosticIds.CombinedConditionOperations)]
+    [InlineData("text.StartsWith(\"a\") || text.StartsWith(\"b\") || text.StartsWith(\"c\")", DiagnosticIds.RepeatedConditionAlternatives, DiagnosticIds.ExcessConditionChecks)]
     public async Task DisablingHigherReasonExposesEnabledLowerReason(string expression, string disabled, string expected)
     {
         var condition = TestSpan.Create(expression);
-        var config = $"root = true\n[*]\ndotnet_diagnostic.{disabled}.severity = none\n";
+        var disabledRule = InlineConditionAnalyzer.Priority.Single(rule => rule.Id == disabled);
+        var expectedRule = InlineConditionAnalyzer.Priority.Single(rule => rule.Id == expected);
         await Analyzers.For<InlineConditionAnalyzer>()
-            .WithEditorConfig(config)
+            .WithSeverity(disabledRule, ReportDiagnostic.Suppress)
             .WithSource("class C { void M(bool ready, int b, string text) { if (" + condition + ") { } } }")
-            .ExpectDiagnostic(expected, condition)
+            .ExpectDiagnostic(expectedRule, condition)
             .RunAsync();
 
-        var allDisabled = config + string.Join(
-            "\n",
-            new[] { "CR0200", "CR0201", "CR0202", "CR0203", "CR0204" }
-                .Select(id => $"dotnet_diagnostic.{id}.severity = none"));
         await Analyzers.For<InlineConditionAnalyzer>()
-            .WithEditorConfig(allDisabled)
+            .WithSeverity(ReportDiagnostic.Suppress)
             .WithSource("class C { void M(bool ready, int b, string text) { if (" + expression + ") { } } }")
             .RunAsync();
     }

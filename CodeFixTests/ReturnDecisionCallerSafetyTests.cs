@@ -11,7 +11,7 @@ public sealed class ReturnDecisionCallerSafetyTests
     [InlineData("stop ? true : Ready")]
     public async Task LaterCallerLineObservationKeepsReturnsUnchanged(string decision)
     {
-        var source = """
+        var source = $$"""
             using System.Runtime.CompilerServices;
             class C
             {
@@ -19,12 +19,12 @@ public sealed class ReturnDecisionCallerSafetyTests
                 static bool Pick(bool stop)
                 {
                     if (stop) { return false; }
-                    return DECISION;
+                    return {{decision}};
                 }
                 static int Later() => Line();
                 static int Line([CallerLineNumber] int line = 0) => line;
             }
-            """.Replace("DECISION", decision);
+            """;
 
         await Analyze(source).RunAsync();
     }

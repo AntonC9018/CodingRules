@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -213,8 +214,15 @@ public sealed class SentinelRewriteTests
         var outcome = await FixForwardAsync(
             source,
             call,
-            editorConfig: "root=true\n[*.cs]\nindent_style=space\nindent_size=2\n");
-        Assert.Contains("sentinelResult2", outcome.Text);
+            test => test
+                .WithOption("indent_style", "space")
+                .WithOption("indent_size", "2"));
+        var root = (await outcome.Document.GetSyntaxRootAsync())!;
+        var locals = root.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Select(variable => variable.Identifier.ValueText)
+            .ToArray();
+        Assert.Contains("sentinelResult", locals);
+        Assert.Equal(2, locals.Distinct().Count());
         Assert.Contains("// before", outcome.Text);
         Assert.Contains("// after", outcome.Text);
     }
@@ -269,12 +277,17 @@ public sealed class SentinelRewriteTests
         return Analyzers.For<PrimitiveSentinelAnalyzer>(Projects.Preview).WithSource(source);
     }
 
-    private static async Task<TestOutcome> FixForwardAsync(string source, TestSpan span, string? editorConfig = null)
+    private static async Task<TestOutcome> FixForwardAsync(
+        string source,
+        TestSpan span,
+        Func<
+            CodeFixTestBuilder<PrimitiveSentinelAnalyzer, PrimitiveSentinelCodeFixProvider, DefaultVerifier>,
+            CodeFixTestBuilder<PrimitiveSentinelAnalyzer, PrimitiveSentinelCodeFixProvider, DefaultVerifier>>? configure = null)
     {
         var test = Fixes.Sentinels().WithSource(source);
-        if (editorConfig is not null)
+        if (configure is not null)
         {
-            test = test.WithEditorConfig(editorConfig);
+            test = configure(test);
         }
 
         return await test

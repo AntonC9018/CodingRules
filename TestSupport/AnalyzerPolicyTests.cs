@@ -31,7 +31,7 @@ public abstract class AnalyzerPolicyTests<TAnalyzer>
     public async Task HonoursDisabledRule()
     {
         await Analyzers.For<TAnalyzer>()
-            .WithEditorConfig(ConfigureSeverity("none"))
+            .WithSeverity(ReportDiagnostic.Suppress)
             .WithSource(Finding("Disabled").Declaration)
             .RunAsync();
     }
@@ -41,7 +41,7 @@ public abstract class AnalyzerPolicyTests<TAnalyzer>
     {
         var finding = Finding("Configured");
         var test = Analyzers.For<TAnalyzer>()
-            .WithEditorConfig(ConfigureSeverity("error"))
+            .WithSeverity(ReportDiagnostic.Error)
             .WithSource(finding.Declaration);
 
         await Expect(test, finding, DiagnosticSeverity.Error).RunAsync();
@@ -69,11 +69,6 @@ public abstract class AnalyzerPolicyTests<TAnalyzer>
         DiagnosticSeverity? severity = null)
     {
         return finding.Reported.Aggregate(test, (current, span) => current.ExpectDiagnostic(Rule, span, severity));
-    }
-
-    private string ConfigureSeverity(string severity)
-    {
-        return $"root = true\n[*.cs]\ndotnet_diagnostic.{Rule.Id}.severity = {severity}\n";
     }
 }
 

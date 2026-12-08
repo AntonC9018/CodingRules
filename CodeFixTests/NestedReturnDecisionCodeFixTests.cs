@@ -10,1060 +10,718 @@ public sealed class NestedReturnDecisionCodeFixTests
     [Fact]
     public async Task RewritesNestedTernaryInsideLock()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                private readonly object _gate = new object();
-
-                string? Find(System.Collections.Generic.Dictionary<string, string> jobs, string id)
-                {
-                    lock (_gate)
-                    {
-                        return {{InterpolateDiagnostic("jobs.TryGetValue(id, out var job) ? job : null", NestedReturnDecisionAnalyzer.TernaryRule)}};
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                private readonly object _gate = new object();
-
-                string? Find(System.Collections.Generic.Dictionary<string, string> jobs, string id)
-                {
-                    lock (_gate)
-                    {
-                        if (jobs.TryGetValue(id, out var job))
-                        {
-                            return job;
-                        }
-
-                        return null;
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithLockMethod(
+                signature: "string? Find(System.Collections.Generic.Dictionary<string, string> jobs, string id)",
+                before: TestCode.Create($$"""
+                    return {{InterpolateDiagnostic("jobs.TryGetValue(id, out var job) ? job : null", NestedReturnDecisionAnalyzer.TernaryRule)}};
+                    """),
+                after: """
+                    if (jobs.TryGetValue(id, out var job))
+                    {
+                        return job;
+                    }
+
+                    return null;
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesThrowTernaryInsideLockToGuard()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                private readonly object _gate = new object();
-
-                string Report(System.Collections.Generic.Dictionary<string, string> steps, string step)
-                {
-                    lock (_gate)
-                    {
-                        return {{InterpolateDiagnostic("steps.TryGetValue(step, out var progress)\n                ? progress\n                : throw new System.InvalidOperationException($\"Unknown step '{step}'.\")", NestedReturnDecisionAnalyzer.TernaryRule)}};
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                private readonly object _gate = new object();
-
-                string Report(System.Collections.Generic.Dictionary<string, string> steps, string step)
-                {
-                    lock (_gate)
-                    {
-                        if (!steps.TryGetValue(step, out var progress))
-                        {
-                            throw new System.InvalidOperationException($"Unknown step '{step}'.");
-                        }
-
-                        return progress;
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithLockMethod(
+                signature: "string Report(System.Collections.Generic.Dictionary<string, string> steps, string step)",
+                before: TestCode.Create($$"""
+                    return {{InterpolateDiagnostic("steps.TryGetValue(step, out var progress)\n    ? progress\n    : throw new System.InvalidOperationException($\"Unknown step '{step}'.\")", NestedReturnDecisionAnalyzer.TernaryRule)}};
+                    """),
+                after: """
+                    if (!steps.TryGetValue(step, out var progress))
+                    {
+                        throw new System.InvalidOperationException($"Unknown step '{step}'.");
+                    }
+
+                    return progress;
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesTrueArmThrowTernaryWithoutNegation()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                private readonly object _gate = new object();
-
-                string Start(string? step)
-                {
-                    lock (_gate)
-                    {
-                        return {{InterpolateDiagnostic("step is null ? throw new System.InvalidOperationException(\"Unknown step.\") : \"started\"", NestedReturnDecisionAnalyzer.TernaryRule)}};
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                private readonly object _gate = new object();
-
-                string Start(string? step)
-                {
-                    lock (_gate)
-                    {
-                        if (step is null)
-                        {
-                            throw new System.InvalidOperationException("Unknown step.");
-                        }
-
-                        return "started";
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithLockMethod(
+                signature: "string Start(string? step)",
+                before: TestCode.Create($$"""
+                    return {{InterpolateDiagnostic("step is null ? throw new System.InvalidOperationException(\"Unknown step.\") : \"started\"", NestedReturnDecisionAnalyzer.TernaryRule)}};
+                    """),
+                after: """
+                    if (step is null)
+                    {
+                        throw new System.InvalidOperationException("Unknown step.");
+                    }
+
+                    return "started";
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesNestedCoalesceInsideIfBlock()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                const string FallbackValue = "fallback";
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    const string FallbackValue = "fallback";
 
-                string? Read(string key) => null;
+                    string? Read(string key) => null;
 
-                string Load(string key, bool valid)
-                {
-                    if (!valid)
+                    string Load(string key, bool valid)
                     {
-                        return {{InterpolateDiagnostic("Read(key) ?? FallbackValue", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                    }
-
-                    return FallbackValue;
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                const string FallbackValue = "fallback";
-
-                string? Read(string key) => null;
-
-                string Load(string key, bool valid)
-                {
-                    if (!valid)
-                    {
-                        var result = Read(key);
-                        if (result is not null)
+                        if (!valid)
                         {
-                            return result;
+                            return {{InterpolateDiagnostic("Read(key) ?? FallbackValue", NestedReturnDecisionAnalyzer.CoalesceRule)}};
                         }
 
                         return FallbackValue;
                     }
+                    """),
+                after: """
+                    const string FallbackValue = "fallback";
 
-                    return FallbackValue;
-                }
-            }
-            """;
+                    string? Read(string key) => null;
 
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                    string Load(string key, bool valid)
+                    {
+                        if (!valid)
+                        {
+                            var result = Read(key);
+                            if (result is not null)
+                            {
+                                return result;
+                            }
+
+                            return FallbackValue;
+                        }
+
+                        return FallbackValue;
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesCoalesceThrowInsideLockToGuard()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                string? Read() => null;
-
-                string Require(bool flag)
-                {
-                    lock (new object())
-                    {
-                        return {{InterpolateDiagnostic("Read() ?? throw new System.InvalidOperationException(\"Missing value.\")", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                string? Read() => null;
-
-                string Require(bool flag)
-                {
-                    lock (new object())
-                    {
-                        var result = Read();
-                        if (result is null)
-                        {
-                            throw new System.InvalidOperationException("Missing value.");
-                        }
-
-                        return result;
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    string? Read() => null;
+
+                    string Require(bool flag)
+                    {
+                        lock (new object())
+                        {
+                            return {{InterpolateDiagnostic("Read() ?? throw new System.InvalidOperationException(\"Missing value.\")", NestedReturnDecisionAnalyzer.CoalesceRule)}};
+                        }
+                    }
+                    """),
+                after: """
+                    string? Read() => null;
+
+                    string Require(bool flag)
+                    {
+                        lock (new object())
+                        {
+                            var result = Read();
+                            if (result is null)
+                            {
+                                throw new System.InvalidOperationException("Missing value.");
+                            }
+
+                            return result;
+                        }
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesNullableValueCoalesceThrowToGuard()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                int Count(bool flag)
-                {
-                    int? stored = null;
-
-                    if (flag)
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    int Count(bool flag)
                     {
-                        return {{InterpolateDiagnostic("stored ?? throw new System.InvalidOperationException(\"Missing count.\")", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                    }
+                        int? stored = null;
 
-                    return 0;
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                int Count(bool flag)
-                {
-                    int? stored = null;
-
-                    if (flag)
-                    {
-                        var result = stored;
-                        if (!result.HasValue)
+                        if (flag)
                         {
-                            throw new System.InvalidOperationException("Missing count.");
+                            return {{InterpolateDiagnostic("stored ?? throw new System.InvalidOperationException(\"Missing count.\")", NestedReturnDecisionAnalyzer.CoalesceRule)}};
                         }
 
-                        return result.Value;
+                        return 0;
                     }
+                    """),
+                after: """
+                    int Count(bool flag)
+                    {
+                        int? stored = null;
 
-                    return 0;
-                }
-            }
-            """;
+                        if (flag)
+                        {
+                            var result = stored;
+                            if (!result.HasValue)
+                            {
+                                throw new System.InvalidOperationException("Missing count.");
+                            }
 
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                            return result.Value;
+                        }
+
+                        return 0;
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesNullableCallInsideCaseArm()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            enum Mode
-            {
-                Cached,
-                Live,
-            }
-
-            class Entry { }
-
-            class Cache
-            {
-                public Entry? Get(string key) => null;
-            }
-
-            class C
-            {
-                Entry? Read(Cache cache, Mode mode, string key)
-                {
-                    switch (mode)
-                    {
-                        case Mode.Cached:
-                            return {{InterpolateDiagnostic("cache.Get(key)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
-                    }
-
-                    return null;
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            enum Mode
-            {
-                Cached,
-                Live,
-            }
-
-            class Entry { }
-
-            class Cache
-            {
-                public Entry? Get(string key) => null;
-            }
-
-            class C
-            {
-                Entry? Read(Cache cache, Mode mode, string key)
-                {
-                    switch (mode)
-                    {
-                        case Mode.Cached:
-                            {
-                                var result = cache.Get(key);
-                                if (result is not null)
-                                {
-                                    return result;
-                                }
-
-                                return null;
-                            }
-                    }
-
-                    return null;
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithCacheSwitch(
+                before: TestCode.Create($$"""
+                    case Mode.Cached:
+                        return {{InterpolateDiagnostic("cache.Get(key)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
+                    """),
+                after: """
+                    case Mode.Cached:
+                        {
+                            var result = cache.Get(key);
+                            if (result is not null)
+                            {
+                                return result;
+                            }
+
+                            return null;
+                        }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesBooleanCallInsideCatch()
     {
-        var source = TestCode.Create($$"""
-            class C
-            {
-                bool ShouldRetry(int attempt) => attempt < 3;
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    bool ShouldRetry(int attempt) => attempt < 3;
 
-                bool Retry(int attempt)
-                {
-                    try
+                    bool Retry(int attempt)
                     {
-                        Work();
-                    }
-                    catch (System.IO.IOException)
-                    {
-                        return {{InterpolateDiagnostic("ShouldRetry(attempt)", NestedReturnDecisionAnalyzer.BooleanRule)}};
-                    }
-
-                    return false;
-                }
-
-                void Work() { }
-            }
-            """);
-        const string fixedSource = """
-            class C
-            {
-                bool ShouldRetry(int attempt) => attempt < 3;
-
-                bool Retry(int attempt)
-                {
-                    try
-                    {
-                        Work();
-                    }
-                    catch (System.IO.IOException)
-                    {
-                        if (ShouldRetry(attempt))
+                        try
                         {
-                            return true;
+                            Work();
+                        }
+                        catch (System.IO.IOException)
+                        {
+                            return {{InterpolateDiagnostic("ShouldRetry(attempt)", NestedReturnDecisionAnalyzer.BooleanRule)}};
                         }
 
                         return false;
                     }
 
-                    return false;
-                }
+                    void Work() { }
+                    """),
+                after: """
+                    bool ShouldRetry(int attempt) => attempt < 3;
 
-                void Work() { }
-            }
-            """;
+                    bool Retry(int attempt)
+                    {
+                        try
+                        {
+                            Work();
+                        }
+                        catch (System.IO.IOException)
+                        {
+                            if (ShouldRetry(attempt))
+                            {
+                                return true;
+                            }
 
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                            return false;
+                        }
+
+                        return false;
+                    }
+
+                    void Work() { }
+                    """,
+                nullable: false)
             .RunAsync();
     }
 
     [Fact]
     public async Task WrapsEmbeddedBracelessReturnInBlock()
     {
-        var source = TestCode.Create($$"""
-            class C
-            {
-                bool CheckReady(System.Collections.Generic.List<int> batch, System.Collections.Generic.List<int> items, bool allValid)
-                {
-                    if (batch.Count == 0)
-                        return {{InterpolateDiagnostic("items.Count > 0 && allValid", NestedReturnDecisionAnalyzer.BooleanRule)}};
-                    return false;
-                }
-            }
-            """);
-        const string fixedSource = """
-            class C
-            {
-                bool CheckReady(System.Collections.Generic.List<int> batch, System.Collections.Generic.List<int> items, bool allValid)
-                {
-                    if (batch.Count == 0)
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    bool CheckReady(System.Collections.Generic.List<int> batch, System.Collections.Generic.List<int> items, bool allValid)
                     {
-                        if (items.Count > 0 && allValid)
+                        if (batch.Count == 0)
+                            return {{InterpolateDiagnostic("items.Count > 0 && allValid", NestedReturnDecisionAnalyzer.BooleanRule)}};
+                        return false;
+                    }
+                    """),
+                after: """
+                    bool CheckReady(System.Collections.Generic.List<int> batch, System.Collections.Generic.List<int> items, bool allValid)
+                    {
+                        if (batch.Count == 0)
                         {
-                            return true;
+                            if (items.Count > 0 && allValid)
+                            {
+                                return true;
+                            }
+
+                            return false;
                         }
 
                         return false;
                     }
-
-                    return false;
-                }
-            }
-            """;
-
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                    """,
+                nullable: false)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesAllNestedDecisionsInOneBody()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                string? Read() => null;
-
-                string? Two(bool flag, bool choice)
-                {
-                    if (flag)
-                    {
-                        return {{InterpolateDiagnostic("choice ? \"found\" : null", NestedReturnDecisionAnalyzer.TernaryRule)}};
-                    }
-
-                    lock (new object())
-                    {
-                        return {{InterpolateDiagnostic("Read() ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                string? Read() => null;
-
-                string? Two(bool flag, bool choice)
-                {
-                    if (flag)
-                    {
-                        if (choice)
-                        {
-                            return "found";
-                        }
-
-                        return null;
-                    }
-
-                    lock (new object())
-                    {
-                        var result = Read();
-                        if (result is not null)
-                        {
-                            return result;
-                        }
-
-                        return "fallback";
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    string? Read() => null;
+
+                    string? Two(bool flag, bool choice)
+                    {
+                        if (flag)
+                        {
+                            return {{InterpolateDiagnostic("choice ? \"found\" : null", NestedReturnDecisionAnalyzer.TernaryRule)}};
+                        }
+
+                        lock (new object())
+                        {
+                            return {{InterpolateDiagnostic("Read() ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
+                        }
+                    }
+                    """),
+                after: """
+                    string? Read() => null;
+
+                    string? Two(bool flag, bool choice)
+                    {
+                        if (flag)
+                        {
+                            if (choice)
+                            {
+                                return "found";
+                            }
+
+                            return null;
+                        }
+
+                        lock (new object())
+                        {
+                            var result = Read();
+                            if (result is not null)
+                            {
+                                return result;
+                            }
+
+                            return "fallback";
+                        }
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task KeepsCommentsAroundNestedReturn()
     {
-        var source = TestCode.Create($$"""
-            class C
-            {
-                bool Check() => true;
-
-                bool M(bool flag)
-                {
-                    lock (new object())
-                    {
-                        // Check the remaining case.
-                        return {{InterpolateDiagnostic("Check()", NestedReturnDecisionAnalyzer.BooleanRule)}}; // End of decision.
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            class C
-            {
-                bool Check() => true;
-
-                bool M(bool flag)
-                {
-                    lock (new object())
-                    {
-                        // Check the remaining case.
-                        if (Check())
-                        {
-                            return true;
-                        }
-
-                        return false; // End of decision.
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    bool Check() => true;
+
+                    bool M(bool flag)
+                    {
+                        lock (new object())
+                        {
+                            // Check the remaining case.
+                            return {{InterpolateDiagnostic("Check()", NestedReturnDecisionAnalyzer.BooleanRule)}}; // End of decision.
+                        }
+                    }
+                    """),
+                after: """
+                    bool Check() => true;
+
+                    bool M(bool flag)
+                    {
+                        lock (new object())
+                        {
+                            // Check the remaining case.
+                            if (Check())
+                            {
+                                return true;
+                            }
+
+                            return false; // End of decision.
+                        }
+                    }
+                    """,
+                nullable: false)
             .RunAsync();
     }
 
     [Fact]
     public async Task IntroducesLocalPerIterationInsideLoop()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                string? Read(string key) => null;
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    string? Read(string key) => null;
 
-                string ReadFirst(System.Collections.Generic.List<string> keys)
-                {
-                    foreach (var key in keys)
+                    string ReadFirst(System.Collections.Generic.List<string> keys)
                     {
-                        return {{InterpolateDiagnostic("Read(key) ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                    }
-
-                    return "fallback";
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                string? Read(string key) => null;
-
-                string ReadFirst(System.Collections.Generic.List<string> keys)
-                {
-                    foreach (var key in keys)
-                    {
-                        var result = Read(key);
-                        if (result is not null)
+                        foreach (var key in keys)
                         {
-                            return result;
+                            return {{InterpolateDiagnostic("Read(key) ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
                         }
 
                         return "fallback";
                     }
+                    """),
+                after: """
+                    string? Read(string key) => null;
 
-                    return "fallback";
-                }
-            }
-            """;
+                    string ReadFirst(System.Collections.Generic.List<string> keys)
+                    {
+                        foreach (var key in keys)
+                        {
+                            var result = Read(key);
+                            if (result is not null)
+                            {
+                                return result;
+                            }
 
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                            return "fallback";
+                        }
+
+                        return "fallback";
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task AvoidsNameClashWithLaterOuterDeclaration()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                string? Read() => null;
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    string? Read() => null;
 
-                string Load(bool flag)
-                {
-                    if (flag)
+                    string Load(bool flag)
                     {
-                        return {{InterpolateDiagnostic("Read() ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                    }
-
-                    var result = "saved";
-                    return result;
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                string? Read() => null;
-
-                string Load(bool flag)
-                {
-                    if (flag)
-                    {
-                        var result1 = Read();
-                        if (result1 is not null)
+                        if (flag)
                         {
-                            return result1;
+                            return {{InterpolateDiagnostic("Read() ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
                         }
 
-                        return "fallback";
+                        var result = "saved";
+                        return result;
                     }
+                    """),
+                after: """
+                    string? Read() => null;
 
-                    var result = "saved";
-                    return result;
-                }
-            }
-            """;
+                    string Load(bool flag)
+                    {
+                        if (flag)
+                        {
+                            var result1 = Read();
+                            if (result1 is not null)
+                            {
+                                return result1;
+                            }
 
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                            return "fallback";
+                        }
+
+                        var result = "saved";
+                        return result;
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task KeepsCommentAfterReturnKeyword()
     {
-        var source = TestCode.Create($$"""
-            class C
-            {
-                bool Check() => true;
-
-                bool M(bool flag)
-                {
-                    lock (new object())
-                    {
-                        return /* decision */ {{InterpolateDiagnostic("Check()", NestedReturnDecisionAnalyzer.BooleanRule)}}; // End of decision.
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            class C
-            {
-                bool Check() => true;
-
-                bool M(bool flag)
-                {
-                    lock (new object())
-                    {
-                        /* decision */
-                        if (Check())
-                        {
-                            return true;
-                        }
-
-                        return false; // End of decision.
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    bool Check() => true;
+
+                    bool M(bool flag)
+                    {
+                        lock (new object())
+                        {
+                            return /* decision */ {{InterpolateDiagnostic("Check()", NestedReturnDecisionAnalyzer.BooleanRule)}}; // End of decision.
+                        }
+                    }
+                    """),
+                after: """
+                    bool Check() => true;
+
+                    bool M(bool flag)
+                    {
+                        lock (new object())
+                        {
+                            /* decision */
+                            if (Check())
+                            {
+                                return true;
+                            }
+
+                            return false; // End of decision.
+                        }
+                    }
+                    """,
+                nullable: false)
             .RunAsync();
     }
 
     [Fact]
     public async Task ScopesGeneratedLocalAwayFromSiblingSectionLocal()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            enum Mode
-            {
-                Cached,
-                Live,
-            }
-
-            class Entry { }
-
-            class Cache
-            {
-                public Entry? Get(string key) => null;
-            }
-
-            class C
-            {
-                Entry? Read(Cache cache, Mode mode, string key)
-                {
-                    switch (mode)
-                    {
-                        case Mode.Cached:
-                            return {{InterpolateDiagnostic("cache.Get(key)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
-                        case Mode.Live:
-                            var result = cache.Get(key);
-                            return result;
-                    }
-
-                    return null;
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            enum Mode
-            {
-                Cached,
-                Live,
-            }
-
-            class Entry { }
-
-            class Cache
-            {
-                public Entry? Get(string key) => null;
-            }
-
-            class C
-            {
-                Entry? Read(Cache cache, Mode mode, string key)
-                {
-                    switch (mode)
-                    {
-                        case Mode.Cached:
+        await Builder()
+            .WithCacheSwitch(
+                before: TestCode.Create($$"""
+                    case Mode.Cached:
+                        return {{InterpolateDiagnostic("cache.Get(key)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
+                    case Mode.Live:
+                        var result = cache.Get(key);
+                        return result;
+                    """),
+                after: """
+                    case Mode.Cached:
+                        {
+                            var result1 = cache.Get(key);
+                            if (result1 is not null)
                             {
-                                var result1 = cache.Get(key);
-                                if (result1 is not null)
-                                {
-                                    return result1;
-                                }
-
-                                return null;
+                                return result1;
                             }
 
-                        case Mode.Live:
-                            var result = cache.Get(key);
-                            return result;
-                    }
+                            return null;
+                        }
 
-                    return null;
-                }
-            }
-            """;
-
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                    case Mode.Live:
+                        var result = cache.Get(key);
+                        return result;
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task FixAllWrapsGeneratedLocalsInSiblingSections()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            enum Mode
-            {
-                Cached,
-                Live,
-            }
-
-            class Entry { }
-
-            class Cache
-            {
-                public Entry? Get(string key) => null;
-            }
-
-            class C
-            {
-                Entry? Read(Cache cache, Mode mode, string key, string otherKey)
-                {
-                    switch (mode)
-                    {
-                        case Mode.Cached:
-                            return {{InterpolateDiagnostic("cache.Get(key)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
-                        case Mode.Live:
-                            return {{InterpolateDiagnostic("cache.Get(otherKey)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
-                    }
-
-                    return null;
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            enum Mode
-            {
-                Cached,
-                Live,
-            }
-
-            class Entry { }
-
-            class Cache
-            {
-                public Entry? Get(string key) => null;
-            }
-
-            class C
-            {
-                Entry? Read(Cache cache, Mode mode, string key, string otherKey)
-                {
-                    switch (mode)
-                    {
-                        case Mode.Cached:
-                            {
-                                var result = cache.Get(key);
-                                if (result is not null)
-                                {
-                                    return result;
-                                }
-
-                                return null;
-                            }
-
-                        case Mode.Live:
-                            {
-                                var result = cache.Get(otherKey);
-                                if (result is not null)
-                                {
-                                    return result;
-                                }
-
-                                return null;
-                            }
-                    }
-
-                    return null;
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithCacheSwitch(
+                before: TestCode.Create($$"""
+                    case Mode.Cached:
+                        return {{InterpolateDiagnostic("cache.Get(key)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
+                    case Mode.Live:
+                        return {{InterpolateDiagnostic("cache.Get(otherKey)", NestedReturnDecisionAnalyzer.NullableCallRule)}};
+                    """),
+                after: """
+                    case Mode.Cached:
+                        {
+                            var result = cache.Get(key);
+                            if (result is not null)
+                            {
+                                return result;
+                            }
+
+                            return null;
+                        }
+
+                    case Mode.Live:
+                        {
+                            var result = cache.Get(otherKey);
+                            if (result is not null)
+                            {
+                                return result;
+                            }
+
+                            return null;
+                        }
+                    """,
+                parameters: "Cache cache, Mode mode, string key, string otherKey")
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesConditionalAccessCallInsideIfBlock()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class Source
-            {
-                public string? Read() => null;
-            }
-
-            class C
-            {
-                string? Load(Source? source, bool ready)
-                {
-                    if (ready)
+        await Builder()
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    string? Load(Source? source, bool ready)
                     {
-                        return {{InterpolateDiagnostic("source?.Read()", NestedReturnDecisionAnalyzer.NullableCallRule)}};
-                    }
-
-                    return "default";
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class Source
-            {
-                public string? Read() => null;
-            }
-
-            class C
-            {
-                string? Load(Source? source, bool ready)
-                {
-                    if (ready)
-                    {
-                        var result = source?.Read();
-                        if (result is not null)
+                        if (ready)
                         {
-                            return result;
+                            return {{InterpolateDiagnostic("source?.Read()", NestedReturnDecisionAnalyzer.NullableCallRule)}};
                         }
 
-                        return null;
+                        return "default";
                     }
+                    """),
+                after: """
+                    string? Load(Source? source, bool ready)
+                    {
+                        if (ready)
+                        {
+                            var result = source?.Read();
+                            if (result is not null)
+                            {
+                                return result;
+                            }
 
-                    return "default";
-                }
-            }
-            """;
+                            return null;
+                        }
 
-        await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+                        return "default";
+                    }
+                    """,
+                preamble: """
+                    class Source
+                    {
+                        public string? Read() => null;
+                    }
+                    """)
             .RunAsync();
     }
 
     [Fact]
     public async Task RewritesNestedDecisionsInsideNestedFunctionsAndAccessors()
     {
-        var source = TestCode.Create($$"""
-            #nullable enable
-            class C
-            {
-                private string? _stored;
-
-                string? Outer()
-                {
-                    string Local()
-                    {
-                        if (_stored is null)
-                        {
-                            return {{InterpolateDiagnostic("_stored ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                        }
-
-                        return _stored;
-                    }
-
-                    System.Func<string?> callback = () =>
-                    {
-                        if (_stored is null)
-                        {
-                            return {{InterpolateDiagnostic("_stored ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                        }
-
-                        return _stored;
-                    };
-
-                    _ = callback();
-                    return Local();
-                }
-
-                string? Stored
-                {
-                    get
-                    {
-                        if (_stored is null)
-                        {
-                            return {{InterpolateDiagnostic("_stored ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
-                        }
-
-                        return _stored;
-                    }
-                }
-            }
-            """);
-        const string fixedSource = """
-            #nullable enable
-            class C
-            {
-                private string? _stored;
-
-                string? Outer()
-                {
-                    string Local()
-                    {
-                        if (_stored is null)
-                        {
-                            var result = _stored;
-                            if (result is not null)
-                            {
-                                return result;
-                            }
-
-                            return "fallback";
-                        }
-
-                        return _stored;
-                    }
-
-                    System.Func<string?> callback = () =>
-                    {
-                        if (_stored is null)
-                        {
-                            var result = _stored;
-                            if (result is not null)
-                            {
-                                return result;
-                            }
-
-                            return "fallback";
-                        }
-
-                        return _stored;
-                    };
-
-                    _ = callback();
-                    return Local();
-                }
-
-                string? Stored
-                {
-                    get
-                    {
-                        if (_stored is null)
-                        {
-                            var result = _stored;
-                            if (result is not null)
-                            {
-                                return result;
-                            }
-
-                            return "fallback";
-                        }
-
-                        return _stored;
-                    }
-                }
-            }
-            """;
-
         await Builder()
-            .WithSource(source)
-            .WithFixedCode(fixedSource)
+            .WithClassMembers(
+                before: TestCode.Create($$"""
+                    private string? _stored;
+
+                    string? Outer()
+                    {
+                        string Local()
+                        {
+                            if (_stored is null)
+                            {
+                                return {{InterpolateDiagnostic("_stored ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
+                            }
+
+                            return _stored;
+                        }
+
+                        System.Func<string?> callback = () =>
+                        {
+                            if (_stored is null)
+                            {
+                                return {{InterpolateDiagnostic("_stored ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
+                            }
+
+                            return _stored;
+                        };
+
+                        _ = callback();
+                        return Local();
+                    }
+
+                    string? Stored
+                    {
+                        get
+                        {
+                            if (_stored is null)
+                            {
+                                return {{InterpolateDiagnostic("_stored ?? \"fallback\"", NestedReturnDecisionAnalyzer.CoalesceRule)}};
+                            }
+
+                            return _stored;
+                        }
+                    }
+                    """),
+                after: """
+                    private string? _stored;
+
+                    string? Outer()
+                    {
+                        string Local()
+                        {
+                            if (_stored is null)
+                            {
+                                var result = _stored;
+                                if (result is not null)
+                                {
+                                    return result;
+                                }
+
+                                return "fallback";
+                            }
+
+                            return _stored;
+                        }
+
+                        System.Func<string?> callback = () =>
+                        {
+                            if (_stored is null)
+                            {
+                                var result = _stored;
+                                if (result is not null)
+                                {
+                                    return result;
+                                }
+
+                                return "fallback";
+                            }
+
+                            return _stored;
+                        };
+
+                        _ = callback();
+                        return Local();
+                    }
+
+                    string? Stored
+                    {
+                        get
+                        {
+                            if (_stored is null)
+                            {
+                                var result = _stored;
+                                if (result is not null)
+                                {
+                                    return result;
+                                }
+
+                                return "fallback";
+                            }
+
+                            return _stored;
+                        }
+                    }
+                    """)
             .RunAsync();
     }
 

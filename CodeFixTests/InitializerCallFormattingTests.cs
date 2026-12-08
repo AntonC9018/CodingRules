@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Formatting;
+using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -236,11 +237,14 @@ public sealed partial class FormattingReuseTests
         var source = "class C\n{\n    public int A;\n    public int B;\n    void M()\n    {\n        Use(new C { A = 1, B = 2 });\n    }\n    void Use(C c) { }\n}";
         source = source.Replace("    ", indentation).Replace("\n", newline);
         var style = indentation == "\t" ? "tab" : "space";
-        var config = $"root = true\n[*]\nindent_style = {style}\nindent_size = 4\ntab_width = 4\nend_of_line = {(newline == "\n" ? "lf" : "crlf")}\n";
+        var endOfLine = newline == "\n" ? "lf" : "crlf";
 
         var outcome = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
             .WithSource(source)
-            .WithEditorConfig(config)
+            .WithOption("indent_style", style)
+            .WithOption("indent_size", "4")
+            .WithOption("tab_width", "4")
+            .WithOption("end_of_line", endOfLine)
             .Fix(InitializerCallLayoutAnalyzer.InitializerRule).OnSingle()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
@@ -371,17 +375,12 @@ public sealed partial class FormattingReuseTests
     }
 
     [Theory]
-    [InlineData("capture", false)]
-    [InlineData("capture", true)]
-    [InlineData("capture-join", false)]
-    [InlineData("capture-join", true)]
-    [InlineData("constructor", false)]
-    [InlineData("constructor", true)]
-    [InlineData("downstream-expand", false)]
-    [InlineData("downstream-expand", true)]
-    [InlineData("downstream-join", false)]
-    [InlineData("downstream-join", true)]
-    public async Task InitializerLayoutPreservesCallerInformation(string scenario, bool fixAll)
+    [InlineData("capture")]
+    [InlineData("capture-join")]
+    [InlineData("constructor")]
+    [InlineData("downstream-expand")]
+    [InlineData("downstream-join")]
+    public async Task InitializerLayoutPreservesCallerInformation(string scenario)
     {
         var statement = scenario switch
         {
@@ -426,13 +425,8 @@ public sealed partial class FormattingReuseTests
         var original = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
             .WithSource(rawSource)
             .ExpectDiagnostic(rule)
-            .ExpectFixes(rule, null)
+            .ExpectNoFix(rule)
             .RunAsync();
-
-        if (!fixAll)
-        {
-            return;
-        }
 
         var changed = await ExportedInitializerFixAll(original.Document, original.Diagnostics, rule.Id);
         Assert.Equal(original.Text, (await changed.GetTextAsync()).ToString());
@@ -532,9 +526,9 @@ public sealed partial class FormattingReuseTests
 
         var changed = await ExportedInitializerFixAll(original.Document, original.Diagnostics, id, key);
         var changedText = (await changed.GetTextAsync()).ToString();
-        var remainingRule = id == "CR0801"
-            ? InitializerCallLayoutAnalyzer.ArgumentRule
-            : InitializerCallLayoutAnalyzer.InitializerRule;
+        var (disabledRule, remainingRule) = id == "CR0801"
+            ? (InitializerCallLayoutAnalyzer.InitializerRule, InitializerCallLayoutAnalyzer.ArgumentRule)
+            : (InitializerCallLayoutAnalyzer.ArgumentRule, InitializerCallLayoutAnalyzer.InitializerRule);
 
         var after = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
             .WithSource(changedText)
@@ -548,7 +542,7 @@ public sealed partial class FormattingReuseTests
 
         await Analyzers.For<InitializerCallLayoutAnalyzer>(Projects.Preview)
             .WithSource(source)
-            .WithEditorConfig($"root = true\n[*]\ndotnet_diagnostic.{id}.severity = none\n")
+            .WithSeverity(disabledRule, ReportDiagnostic.Suppress)
             .ExpectDiagnosticCount(remainingRule, 2)
             .RunAsync();
     }
@@ -574,14 +568,18 @@ public sealed partial class FormattingReuseTests
                 }
             }
             """;
-        const string config = "root = true\n[*]\ncsharp_preserve_single_line_blocks = true\ncsharp_new_line_before_members_in_object_initializers = true\ndotnet_diagnostic.RCS0053.severity = warning\n";
+        static AnalyzerTestBuilder<InitializerCallLayoutAnalyzer, DefaultVerifier> Configured(string text)
+        {
+            return Analyzers.For<InitializerCallLayoutAnalyzer>(Projects.Preview)
+                .WithSource(text)
+                .WithOption("csharp_preserve_single_line_blocks", "true")
+                .WithOption("csharp_new_line_before_members_in_object_initializers", "true")
+                .WithSeverity("RCS0053", ReportDiagnostic.Warn)
+                .ExpectDiagnostic(InitializerCallLayoutAnalyzer.InitializerRule)
+                .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ArgumentRule);
+        }
 
-        var original = await Analyzers.For<InitializerCallLayoutAnalyzer>(Projects.Preview)
-            .WithSource(source)
-            .WithEditorConfig(config)
-            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.InitializerRule)
-            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ArgumentRule)
-            .RunAsync();
+        var original = await Configured(source).RunAsync();
 
         var formatted = await Formatter.FormatAsync(original.Document);
         var formattedText = (await formatted.GetTextAsync()).ToString();
@@ -592,12 +590,8 @@ public sealed partial class FormattingReuseTests
             .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!)
             .Single(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == "RCS0053"));
 
-        await Analyzers.For<InitializerCallLayoutAnalyzer>(Projects.Preview)
-            .WithSource(formattedText)
-            .WithEditorConfig(config)
+        await Configured(formattedText)
             .WithAdditionalAnalyzers(upstream)
-            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.InitializerRule)
-            .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ArgumentRule)
             .RunAsync();
     }
 

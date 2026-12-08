@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using SourceGeneration.Testing;
 using Xunit;
@@ -114,7 +115,7 @@ public sealed class SentinelClassificationTests
             .RunAsync();
 
         await Analyze($"class C {{ {SentinelSources.Loop} public int Find(string[] values, string target) => {searchCall}; }}")
-            .WithEditorConfig("root = true\n[*.cs]\ndotnet_diagnostic.CR0600.severity = none\n")
+            .WithSeverity(PrimitiveSentinelAnalyzer.ApiRule, ReportDiagnostic.Suppress)
             .ExpectDiagnostic(PrimitiveSentinelAnalyzer.ForwardRule, searchCall)
             .RunAsync();
     }

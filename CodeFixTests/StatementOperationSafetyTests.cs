@@ -185,7 +185,10 @@ public sealed class StatementOperationSafetyTests
             + ");\r\n    }\r\n}\r\n";
 
         var outcome = await Fixes.StatementOperations()
-            .WithEditorConfig("root = true\n[*.cs]\nindent_style = tab\nindent_size = 4\nend_of_line = lf\ncsharp_new_line_before_open_brace = all\n")
+            .WithOption("indent_style", "tab")
+            .WithOption("indent_size", "4")
+            .WithOption("end_of_line", "lf")
+            .WithOption("csharp_new_line_before_open_brace", "all")
             .WithSource(source)
             .ExpectDiagnostic(StatementOperationAnalyzer.NestedRule, nested)
             .Fix(StatementOperationAnalyzer.NestedRule, key).On(nested)
@@ -202,7 +205,7 @@ public sealed class StatementOperationSafetyTests
         const string source = "class C\r\n{\r\n    static int Use(int x) => x;\r\n    static int Get(int x) => x;\r\n    static int M(int a,int b,int c)\r\n    {\r\n        return Use(Get(Get((a+b)*c)));\r\n    }\r\n}\r\n";
 
         var outcome = await Fixes.StatementOperations()
-            .WithEditorConfig("root = true\n[*.cs]\nend_of_line = unset\n")
+            .WithOption("end_of_line", "unset")
             .WithSource(source)
             .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExtractKey).OnSingle()
             .RunAsync();

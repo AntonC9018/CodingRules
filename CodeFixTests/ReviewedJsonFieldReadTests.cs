@@ -33,7 +33,7 @@ public sealed class ReviewedJsonFieldReadTests
 
     private static string Source(string call)
     {
-        return """
+        return $$"""
             using System.Text.Json;
             class C
             {
@@ -44,9 +44,9 @@ public sealed class ReviewedJsonFieldReadTests
                 static void Run()
                 {
                     using var data = JsonDocument.Parse("{}");
-                    CALL;
+                    {{call}};
                 }
             }
-            """.Replace("CALL", call);
+            """;
     }
 }

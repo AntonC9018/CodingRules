@@ -35,7 +35,7 @@ preserving their existing content:
 
 ```markdown
 Read and follow `.codingrules/agent-coding-rules.md` before changing C# code,
-reviewing duplication, messages or exceptions, or configuring builders.
+reviewing duplication or messages, or configuring builders.
 ```
 
 `AGENTS.md` discovery is agent-specific. If your agent uses another instruction

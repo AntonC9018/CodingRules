@@ -448,8 +448,10 @@ analyzer exists anywhere.
 
 [Agent coding rules](agent-coding-rules.md) records semantic reuse, repeated
 plumbing, builder completeness, structured reporting, exception context and the
-accepted string-construction boundaries. Slice 14 includes this self-contained
-file in each version of `Anton.CodingRules`. Its explicit
+accepted string-construction boundaries as short, general rules. Concrete
+ScheduleLib decisions such as Q20 stay in their research records, not in the
+shipped guidance, because consumers cannot act on them. Slice 14 includes this
+self-contained file in each version of `Anton.CodingRules`. Its explicit
 `ExportCodingRulesAgentGuidance` target copies the rules to a consumer-selected
 directory; [consumer import instructions](consumer-agent-guidance.md) and
 `samples/AgentGuidance` show how an existing AGENTS.md directs agents to read it

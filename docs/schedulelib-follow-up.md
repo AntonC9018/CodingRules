@@ -447,9 +447,13 @@ analyzer exists anywhere.
 ## Consumer agent guidance
 
 [Agent coding rules](agent-coding-rules.md) records semantic reuse, repeated
-plumbing, builder completeness, structured reporting, exception context and the
-accepted string-construction boundaries. Slice 14 includes this self-contained
-file in each version of `Anton.CodingRules`. Its explicit
+plumbing, builder completeness, structured reporting, calculation abstractions
+and generated-step style as short, general rules. Concrete ScheduleLib decisions
+such as Q20 stay in their research records, because consumers cannot act on
+them. Rules that a cheap model followed without being told (exception context,
+interpolation-handler timing, scope narrowing, consumed mutations) are omitted;
+the compression PR records those scenarios. Slice 14 includes this
+self-contained file in each version of `Anton.CodingRules`. Its explicit
 `ExportCodingRulesAgentGuidance` target copies the rules to a consumer-selected
 directory; [consumer import instructions](consumer-agent-guidance.md) and
 `samples/AgentGuidance` show how an existing AGENTS.md directs agents to read it
@@ -752,7 +756,7 @@ The maintainer accepts the reviewed GetType/IsAssignableTo Debug.Assert checks,
 including their null guard, without staging locals. The eight multiple-source
 fixture calls now construct a named array before passing it to the params API.
 
-Scope and generic helper-name review remain agent guidance under CodingRules #37;
+Scope and generic helper-name review remain manual review under CodingRules #37;
 no review-only diagnostic is approved. Keep purposeful one-use locals and the
 appConfigBuilder alias. Evaluate moving an initializer separately from narrowing
 visibility, because a move may delay, repeat or skip observable work.

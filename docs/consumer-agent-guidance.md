@@ -3,9 +3,8 @@
 `Anton.CodingRules` ships the self-contained `agent-guidance/agent-coding-rules.md`
 alongside its analyzers, fixes and configuration. Guidance is versioned with the
 NuGet package, using that package's version; it is not downloaded from the current
-repository branch at agent runtime. Background web links are informative and can
-evolve independently of the shipped rules. A NuGet reference alone does not make
-an agent discover or read guidance.
+repository branch at agent runtime. A NuGet reference alone does not make an
+agent discover or read guidance.
 
 From the consuming repository root, restore the project referencing the selected
 package version, then explicitly export its guidance. For example, in a POSIX shell:
@@ -36,7 +35,7 @@ preserving their existing content:
 
 ```markdown
 Read and follow `.codingrules/agent-coding-rules.md` before changing C# code,
-reviewing duplication, messages or exceptions, or configuring builders.
+reviewing duplication or messages, or configuring builders.
 ```
 
 `AGENTS.md` discovery is agent-specific. If your agent uses another instruction

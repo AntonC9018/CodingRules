@@ -97,6 +97,31 @@ public sealed class PackagedFixTests
             """);
 
     [Fact]
+    public Task CombinedOperations() =>
+        FixesSource(
+            StatementOperationAnalyzer.CombinedRule,
+            """
+            public static class Consumer
+            {
+                public static int Compute(int first, int second, int third)
+                {
+                    return first++ + second + third;
+                }
+            }
+            """,
+            """
+            public static class Consumer
+            {
+                public static int Compute(int first, int second, int third)
+                {
+                    int TODO_VARIABLE = first++;
+                    int TODO_VARIABLE_1 = TODO_VARIABLE + second;
+                    return TODO_VARIABLE_1 + third;
+                }
+            }
+            """);
+
+    [Fact]
     public Task ForwardedSentinel() =>
         FixesSource(
             PrimitiveSentinelAnalyzer.ForwardRule,

@@ -213,4 +213,36 @@ public sealed class StatementOperationSafetyTests
         Assert.NotEqual(source, outcome.Text);
         Assert.DoesNotContain("\n", outcome.Text.Replace("\r\n", ""));
     }
+
+    [Theory]
+    [InlineData(StatementOperationCodeFixProvider.ExtractKey, "\n")]
+    [InlineData(StatementOperationCodeFixProvider.ExtractKey, "\r\n")]
+    [InlineData(StatementOperationCodeFixProvider.ExpandKey, "\n")]
+    [InlineData(StatementOperationCodeFixProvider.ExpandKey, "\r\n")]
+    public async Task CallsSpanningLinesKeepTheLineEndingOfTheFile(string key, string lineBreak)
+    {
+        var source = """
+            class C
+            {
+                static int Use(int x) => x;
+                static int Get(int x) => x;
+                static int M(int a, int b)
+                {
+                    return Use(
+                        Get(
+                            Get(a + b)));
+                }
+            }
+            """.ReplaceLineEndings(lineBreak);
+
+        var outcome = await Fixes.StatementOperations()
+            .WithSource(source)
+            .Fix(StatementOperationAnalyzer.NestedRule, key).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.NotEqual(source, outcome.Text);
+        Assert.Equal(outcome.Text.ReplaceLineEndings(lineBreak), outcome.Text);
+    }
 }

@@ -25,10 +25,22 @@ internal static class GeneratedSyntaxFormatter
         var root = await changed.GetSyntaxRootAsync(token).ConfigureAwait(false);
         if (root is not null)
         {
-            changed = changed.WithSyntaxRoot(Compact(root, newline));
+            changed = changed.WithSyntaxRoot(Compact(UseNewLine(root, newline), newline));
         }
 
         return await Formatter.FormatAsync(changed, Formatter.Annotation, formattingOptions, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The formatter keeps a synthesized line break as written when the line after it
+    /// is already indented correctly, so the break must have the right ending beforehand.
+    /// Only generated syntax has elastic trivia; line breaks from the file stay unchanged.
+    /// </summary>
+    private static SyntaxNode UseNewLine(SyntaxNode root, string newline)
+    {
+        var lineBreaks = root.DescendantTrivia().Where(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)
+            && trivia.HasAnnotation(SyntaxAnnotation.ElasticAnnotation));
+        return root.ReplaceTrivia(lineBreaks, (_, _) => SyntaxFactory.ElasticEndOfLine(newline));
     }
 
     /// <summary>

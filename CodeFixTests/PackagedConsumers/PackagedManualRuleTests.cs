@@ -104,6 +104,32 @@ public sealed class PackagedManualRuleTests
             .RunAsync();
     }
 
+    [Fact]
+    public Task ExemptsDefaultAndMarkedBuilders() =>
+        CodingRulesPackage.Test()
+            .WithOnlyRules(OverloadConfigurationAnalyzer.Rule)
+            .WithSource(TestCode.Create($$"""
+                public class WidgetDescriptor
+                {
+                    public void Configure(int input, int value) { }
+                    public void Configure(int input, string value) { }
+                }
+
+                [CodingRules.ConfigurationBuilder]
+                public class Marked
+                {
+                    public void Configure(int input, int value) { }
+                    public void Configure(int input, string value) { }
+                }
+
+                public class WidgetSetup
+                {
+                    public void {{InterpolateDiagnostic("Configure", OverloadConfigurationAnalyzer.Rule)}}(int input, int value) { }
+                    public void {{InterpolateDiagnostic("Configure", OverloadConfigurationAnalyzer.Rule)}}(int input, string value) { }
+                }
+                """))
+            .RunAsync();
+
     /// <summary>The compiler of the unit tests doesn't know extension blocks, but the SDK's does.</summary>
     [Fact]
     public Task FindsBuilderInReceiverOfExtensionBlock() =>

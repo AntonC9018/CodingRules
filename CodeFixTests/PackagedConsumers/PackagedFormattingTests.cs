@@ -25,6 +25,27 @@ public sealed class PackagedFormattingTests
         "TaskLike.cs",
     ];
 
+    /// <summary>The global config of the package applies without any setup.</summary>
+    [Fact]
+    public Task EnablesRoslynatorRulesByDefault() =>
+        CodingRulesPackage.Test()
+            .WithSource("""
+                public sealed class Consumer
+                {
+                    public int Value
+                    {
+                        get;
+                        init;
+                    }
+
+                    public int Method() => System.Math.Abs(
+                        -1);
+                }
+                """)
+            .ExpectDiagnostic(RoslynatorIds.AccessorLayout)
+            .ExpectDiagnostic(RoslynatorIds.BlockOrExpressionBody)
+            .RunAsync();
+
     [Fact]
     public Task FormatsConsumer()
     {

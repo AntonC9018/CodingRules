@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace TupleConsumer;
 
-// Reduced E1/E2/E4/E5 from docs/tuple-examples-research.md at ScheduleLib 4c26748e.
 public static class CalendarSync
 {
     public static void Run()

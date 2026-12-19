@@ -15,7 +15,8 @@ The [rules](#rules) find what an analyzer can prove. The rest is up to the autho
 - Group more than three parameters of a contract that others implement or call: an interface or
   virtual method, a delegate, the constructor of an abstract class.
 - Use a builder when a method has more than one parameter and overloads for one of them.
-- Give data a named record struct instead of a tuple, except in the result of a local function.
+- Use a named record struct instead of a tuple in parameters, stored collections and the results of
+  methods. A local function may return a tuple.
 - Show absence or failure in the return type. Only a private helper may return a sentinel such
   as `-1`, and its caller must check it. Signatures imposed by a dependency are exempt.
 - Accept and return spans when the caller doesn't need to own the string and the lifetime allows it.
@@ -25,16 +26,16 @@ The [rules](#rules) find what an analyzer can prove. The rest is up to the autho
 
 - Do one conceptual operation per statement. Calculate, convert, look up, validate, format and join
   before the call that uses the result.
-- One argument per call may do simple work inline: a call chain on one receiver, an interpolation
-  or a construction. Its own arguments must be plain values, arithmetic or lambdas, so
+- One argument per call may do simple work inline: a call, a chain of calls, an interpolation or a
+  construction. The arguments inside it must be plain values, arithmetic or lambdas. So
   `Assert.Empty(Directory.GetFiles(path))` is fine.
 - Keep a cohesive formula whole, inside a method or property that names it. `a[j - 1]` is element
   access, not a calculation.
 - Join at most three simple operands with `&&` or `||`. Put a longer condition, or one with side
   effects, into a local function with one guard clause per check, defined before its use.
-- Don't collect a decision in a Boolean variable.
+- Don't set a Boolean variable in the branches of a decision. Return from each branch.
 - Assign before the condition, not in it: `var c = Compare(a, b); if (c != 0)`.
-- Return each outcome from its own `if` or `switch` branch. Returning a value that is already known
+- Return each outcome from its own `if` or `switch` branch. Returning a constant or a variable
   is fine; a ternary is not, and neither is a predicate after an early return.
 - Leave out `else` after a branch that returns or throws.
 
@@ -93,7 +94,7 @@ and CR1700 reports the name until you replace it.
 | CR0802 | A line break before the only constructor argument of a call | Yes |
 | CR0803 | An embedded statement without braces | Yes |
 | CR0804 | No space after a cast | Yes |
-| CR0805 | A chain of more than two calls, or wider than 90 columns, on one line | Yes |
+| CR0805 | A chain of calls on one line with more than two calls or 90 columns | Yes |
 | CR0806 | The first argument of a wrapped list on the line of the call | Yes |
 | [CR0900](tuple-data.md) | Tuples as data in results, parameters and collections | No |
 | [CR1000](contract-parameters.md) | More than three parameters in a contract | No |

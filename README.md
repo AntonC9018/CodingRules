@@ -1,9 +1,8 @@
 # CodingRules
 
-Roslyn analyzers and code fixes for the C# coding standards in
-[FindJobHelper's `AGENTS.md`][standards].
+Roslyn analyzers and code fixes for a set of C# coding standards.
 
-The complete rule set is in [the spec][spec]. Open work is tracked in
+The standards and all rules are in [the spec][spec]. Open work is tracked in
 [GitHub issues][issues].
 
 ## Use
@@ -20,10 +19,8 @@ Diagnostics are warnings by default. Change the severity in `.editorconfig`:
 dotnet_diagnostic.CR0001.severity = error
 ```
 
-The fixer workflow with `dotnet format` needs the packaged formatting snippet
-described in [packaged formatting][formatting]. Two MSBuild properties tune rules:
-`CodingRulesBuilderSuffixes` is described in [overload configuration][overloads], and
-`CodingRulesAllowPositionalArguments` in [named arguments][named-arguments].
+To apply fixes with `dotnet format`, first copy [these settings][formatting] into your
+`.editorconfig`. Two rules have more options: [CR0500][named-arguments] and [CR1001][overloads].
 
 ## Build and test
 
@@ -44,11 +41,7 @@ CI runs on every pull request and on pushes to `main`.
 
 ## Release
 
-1. Bump `Version` in `Package/CodingRules.Package.csproj` and merge after main CI passes.
-2. Publish a GitHub release tagged `v<Version>` on a commit that passed main CI.
-
-A tag push alone publishes nothing. `release.yml` publishes the package retained by that
-CI run to NuGet. One-time NuGet trusted publishing setup is in [release setup][releases].
+See [releases][releases].
 
 ## Agent guidance
 
@@ -56,7 +49,6 @@ The package ships agent guidance, which consumers must export explicitly; see
 [consumer agent guidance][consumer-guidance]. A consuming example is in
 `samples/AgentGuidance`.
 
-[standards]: https://github.com/AntonC9018/FindJobHelper/blob/0f579ef650d0f06c7bb04ff7c32b8daf97b65986/AGENTS.md
 [spec]: https://github.com/AntonC9018/CodingRules/blob/main/docs/spec.md
 [issues]: https://github.com/AntonC9018/CodingRules/issues
 [formatting]: https://github.com/AntonC9018/CodingRules/blob/main/docs/formatting.md

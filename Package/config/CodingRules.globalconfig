@@ -1,4 +1,4 @@
-# Roslynator 5.0.1 allowlist. See docs/formatting.md for provenance and upgrade checks.
+# Roslynator 5.0.1 allowlist. See third-party/roslynator/README.md for their origin.
 # Lower priority than consumer globalconfigs and .editorconfig.
 is_global = true
 global_level = -100

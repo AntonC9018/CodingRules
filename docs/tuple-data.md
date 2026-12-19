@@ -102,15 +102,16 @@ for an intentional exception. A suppression is not an accepted-case fixture.
 ## Packaged verification
 
 ```sh
-dotnet test CodeFixTests -c Release --filter FullyQualifiedName~PackagedManualRuleTests.TupleData
+dotnet pack Package/CodingRules.Package.csproj -c Release --output artifacts/tuple-data
+python3 build/verify-tuple-consumer.py artifacts/tuple-data
 ```
 
-The test restores the exact package in an isolated consumer with an empty NuGet
+The gate restores the exact package in an isolated consumer with an empty NuGet
 cache and a local-only feed. It checks six exact positive locations, zero extra
 findings in the accepted/generated files, unchanged source after a CR0900 CLI
 fixing pass, warnings-as-errors failure, and real `.editorconfig` error/disabled
 behavior. Other diagnostic families are disabled only to isolate this rule's
-evidence. CI runs this test on the release candidate,
-before retaining it. Source-level analyzer tests and
+evidence. CI runs this gate on the same archive as the formatting and release
+checks, before retaining the tested artifact. Source-level analyzer tests and
 packaged-consumer checks establish coverage; no downstream migration or NuGet
 publication is implied.

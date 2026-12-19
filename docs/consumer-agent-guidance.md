@@ -59,8 +59,11 @@ canonical rules, repeated export refreshes rules, and the sample's read directiv
 resolves while unrelated instructions survive. The package's declared pack items
 are used to stage the files. This does not replace checking the final nupkg.
 
-`PackageContentTests.ExportsAgentGuidanceOnlyOnRequest` does that, and CI runs it
-against the release candidate. It checks the archived guidance and then runs the sample workflow from an
+For the final stable candidate only, run
+`python3 build/verify-agent-guidance-consumer.py <existing-nupkg-or-directory>`.
+This gate requires an existing package and never packs one. It checks the archived
+guidance/import instructions and target, then runs the sample workflow from an
 isolated local feed/cache. It confirms ordinary build without export, an explicit
 destination requirement, exact exported bytes, refresh, and preservation of root
-and directory-specific instructions.
+and directory-specific instructions. This final package execution is deferred
+until after all follow-up tickets; no package gate runs during ticket 14.

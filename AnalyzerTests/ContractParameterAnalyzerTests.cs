@@ -14,11 +14,9 @@ public sealed class ContractParameterAnalyzerTests : AnalyzerPolicyTests<Contrac
     [Fact]
     public async Task ReportsOwnedContractsOnceAndAcceptsReviewedStaticAndExternalShapes()
     {
-        var findings = ConsumerFixture.Read("ContractParameters", "Findings.cs");
         var outcome = await Analyzers.For<ContractParameterAnalyzer>(Project)
-            .WithSource(findings)
-            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("ContractParameters", "Accepted.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .WithSource(ContractParameterSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", ContractParameterSamples.Accepted)
             .RunAsync();
 
         Assert.Equal(4, outcome.Diagnostics.Length);

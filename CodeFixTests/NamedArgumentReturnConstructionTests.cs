@@ -8,6 +8,8 @@ namespace CodingRules;
 
 public sealed class NamedArgumentReturnConstructionTests
 {
+    private static readonly string AllowedConstructor = NamedArgumentSamples.AllowedConstructor("TestProject");
+
     [Theory]
     [InlineData(ReportDiagnostic.Error, false, 4)]
     [InlineData(ReportDiagnostic.Suppress, false, 0)]
@@ -24,7 +26,7 @@ public sealed class NamedArgumentReturnConstructionTests
         }
 
         var test = Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)
-            .WithEditorConfig(ConsumerEditorConfig())
+            .WithOption(NamedArgumentAnalyzer.Rule, NamedArgumentSamples.AllowOption, AllowedConstructor)
             .WithSeverity(NamedArgumentAnalyzer.Rule, severity)
             .WithSource(source);
         for (var index = 0; index < expected; index++)
@@ -39,7 +41,7 @@ public sealed class NamedArgumentReturnConstructionTests
     public async Task PinnedA9AndOrdinaryReturnShareThePackagedRegression()
     {
         var test = Fixes.NamedArguments()
-            .WithEditorConfig(ConsumerEditorConfig())
+            .WithOption(NamedArgumentAnalyzer.Rule, NamedArgumentSamples.AllowOption, AllowedConstructor)
             .WithSource(ConsumerFixture.Read("NamedArguments", "Consumer.cs"))
             .ExpectCompiles()
             .ExpectDiagnostic(NamedArgumentAnalyzer.Rule, DiagnosticSeverity.Warning)
@@ -56,7 +58,7 @@ public sealed class NamedArgumentReturnConstructionTests
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
-        Assert.Equal(ConsumerFixture.Read("Expected", "NamedArguments.Fixed.cs.txt"), fixedOutcome.Text);
+        Assert.Equal(ExpectedSource.Read("NamedArguments"), fixedOutcome.Text);
         Assert.Equal(originalBindings, await ReturnBindings(fixedOutcome.Document));
     }
 
@@ -135,13 +137,6 @@ public sealed class NamedArgumentReturnConstructionTests
         // These parameterless calls do not establish a CR03 producer. Naming
         // their constructor role is separate from extracting the scope value.
         Assert.Contains("Scope: scope.ToString().ToLowerInvariant()", outcome.Text);
-    }
-
-    private static string ConsumerEditorConfig()
-    {
-        // RoslynTesting compiles the test assembly as TestProject rather than Consumer.
-        return ConsumerFixture.Read("NamedArguments", ".editorconfig")
-            .Replace("Consumer::", "TestProject::");
     }
 
     private static async Task<string[]> ReturnBindings(Document document)

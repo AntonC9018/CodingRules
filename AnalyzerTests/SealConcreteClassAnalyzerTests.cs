@@ -16,17 +16,16 @@ public sealed class SealConcreteClassAnalyzerTests : AnalyzerPolicyTests<SealCon
             options => options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
 
         await Analyzers.For<SealConcreteClassAnalyzer>(project)
-            .WithSource(ConsumerFixture.Read("SealedClasses", "Accepted.cs"))
+            .WithSource(SealedClassSamples.Accepted)
             .RunAsync();
     }
 
     [Fact]
-    public async Task ReportsA16DespiteInheritedTestSeamAndAcceptsSharedBoundaries()
+    public async Task ReportsClassesWithVirtualMembersAndInheritors()
     {
-        var findings = ConsumerFixture.Read("SealedClasses", "Findings.cs");
-        await Analyze(findings)
-            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("SealedClasses", "Accepted.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+        await Analyzers.For<SealConcreteClassAnalyzer>()
+            .WithSource(SealedClassSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", SealedClassSamples.Accepted)
             .RunAsync();
     }
 

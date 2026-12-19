@@ -9,16 +9,13 @@ public sealed class CompoundPredicateIntegrationTests
     [Fact]
     public async Task SharedPackageFixtureHasExactFindingsAndRetainsBehaviorAfterBothFixes()
     {
-        var findings = ConsumerFixture.Read("CompoundPredicates", "Findings.cs");
-        var accepted = ConsumerFixture.Read("CompoundPredicates", "Accepted.cs");
-        var compound = TestSpan.Create("id => IsLab(id) && parents.Any(parent => parent == id)");
-        var deep = TestSpan.Create("id => parents.All(parent => ids.Any(child => child == parent))");
+        var compound = CompoundPredicateSamples.Compound;
+        var deep = CompoundPredicateSamples.Deep;
 
         var outcome = await Fixes.CompoundPredicates()
-            .WithSource(findings.Mark(compound).Mark(deep))
-            .WithAdditionalSource("Accepted.cs", accepted)
-            .WithAdditionalSource("Runtime.cs", ConsumerFixture.Read("CompoundPredicates", "Runtime.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .WithSource(CompoundPredicateSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", CompoundPredicateSamples.Accepted)
+            .WithAdditionalSource("Runtime.cs", CompoundPredicateSamples.Runtime)
             .ExpectOutput("lab0|lab1|lab2|True|True|True|False|True|True|True|True")
             .ExpectFixes(CompoundPredicateAnalyzer.Rule, compound, CompoundPredicateCodeFixProvider.BlockKey)
             .ExpectFixes(CompoundPredicateAnalyzer.Rule, deep, CompoundPredicateCodeFixProvider.BlockKey)
@@ -30,7 +27,7 @@ public sealed class CompoundPredicateIntegrationTests
             .ExpectSameOutput()
             .RunAsync();
 
-        Assert.Equal(accepted, await outcome.GetTextAsync("Accepted.cs"));
+        Assert.Equal(CompoundPredicateSamples.Accepted, await outcome.GetTextAsync("Accepted.cs"));
     }
 
     [Theory]

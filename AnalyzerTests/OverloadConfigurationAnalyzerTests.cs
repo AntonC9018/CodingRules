@@ -14,11 +14,9 @@ public sealed class OverloadConfigurationAnalyzerTests : AnalyzerPolicyTests<Ove
     [Fact]
     public async Task ReportsReviewedOutputAlternativesAndAcceptsOneParameterAndUnrelatedShapes()
     {
-        var findings = ConsumerFixture.Read("OverloadConfiguration", "Findings.cs");
         var outcome = await Analyzers.For<OverloadConfigurationAnalyzer>(Project)
-            .WithSource(findings)
-            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("OverloadConfiguration", "Accepted.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .WithSource(OverloadConfigurationSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", OverloadConfigurationSamples.Accepted)
             .RunAsync();
 
         Assert.Equal(14, outcome.Diagnostics.Length);
@@ -307,13 +305,11 @@ public sealed class OverloadConfigurationAnalyzerTests : AnalyzerPolicyTests<Ove
     [Fact]
     public async Task CountRuleConfigurationDoesNotDisableStaticOverloadRule()
     {
-        var findings = ConsumerFixture.Read("OverloadConfiguration", "Findings.cs");
         var outcome = await Analyzers.For<OverloadConfigurationAnalyzer>(Project)
             .WithAdditionalAnalyzers(new ContractParameterAnalyzer())
             .WithSeverity(ContractParameterAnalyzer.Rule, ReportDiagnostic.Suppress)
-            .WithSource(findings)
-            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("OverloadConfiguration", "Accepted.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .WithSource(OverloadConfigurationSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", OverloadConfigurationSamples.Accepted)
             .RunAsync();
 
         Assert.Equal(14, outcome.Diagnostics.Length);

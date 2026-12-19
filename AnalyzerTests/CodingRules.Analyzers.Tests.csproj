@@ -1,16 +1,10 @@
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.3">
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.4">
   <ItemGroup>
-    <Compile Include="../TestSupport/*.cs" Link="TestSupport/%(Filename)%(Extension)" />
+    <Compile Include="../TestSupport/**/*.cs" Link="TestSupport/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="../Package/CodingRules.Package.csproj" Link="AgentGuidance/Package/CodingRules.Package.csproj" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Package/buildTransitive/*" Link="AgentGuidance/Package/buildTransitive/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../docs/agent-coding-rules.md" Link="AgentGuidance/docs/agent-coding-rules.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../docs/consumer-agent-guidance.md" Link="AgentGuidance/docs/consumer-agent-guidance.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../samples/AgentGuidance/AGENTS.md" Link="AgentGuidance/Sample/AGENTS.md" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../CodeFixTests/Consumers/SealedClasses/*.cs" Link="SealedClasses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../CodeFixTests/Consumers/RepeatedFormatting/*.cs" Link="RepeatedFormatting/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../CodeFixTests/Consumers/TupleData/*.cs" Link="TupleData/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../CodeFixTests/Consumers/ContractParameters/*.cs" Link="ContractParameters/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../CodeFixTests/Consumers/OverloadConfiguration/*.cs" Link="OverloadConfiguration/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../CodeFixTests/Consumers/ReviewedConditions/*.cs" Link="ReviewedConditions/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

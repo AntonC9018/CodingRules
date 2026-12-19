@@ -42,13 +42,10 @@ public static class C
 
     private static Key Lookup<T>(Node node, JsonObject action)
     {
-        NodeDataKey<T> TODO_CALCULATION()
-        {
-            string[] TODO_VARIABLE = action["key"]!.GetValue<string>().Split('.');
-            Key TODO_VARIABLE_1 = new(TODO_VARIABLE[0]);
-            return new NodeDataKey<T>(TODO_VARIABLE_1);
-        }
-        return node.GetOrAdd(TODO_CALCULATION());
+        string[] TODO_VARIABLE = action["key"]!.GetValue<string>().Split('.');
+        Key TODO_VARIABLE_1 = new(TODO_VARIABLE[0]);
+        NodeDataKey<T> TODO_VARIABLE_2 = new NodeDataKey<T>(TODO_VARIABLE_1);
+        return node.GetOrAdd(TODO_VARIABLE_2);
     }
 
     private static string[] SettingsPath(string? profile, string[] parts)
@@ -67,23 +64,23 @@ public static class C
 
     private static bool HasComparer(IServiceProvider provider, Type value, int length)
     {
-        Type TODO_CALCULATION()
-        {
-            Type[] TODO_VARIABLE = value.GetGenericArguments();
-            return TODO_VARIABLE[0];
-        }
-        Type TODO_CALCULATION_1()
-        {
-            return typeof(IKeyEqualityComparer<>).MakeGenericType(TODO_CALCULATION());
-        }
         bool TODO_CONDITION()
         {
             if (length == 0)
             {
                 return false;
             }
-            object? TODO_VARIABLE_1 = provider.GetService(TODO_CALCULATION_1());
-            if (!(TODO_VARIABLE_1 is null))
+            Type TODO_CALCULATION()
+            {
+                Type[] TODO_VARIABLE_1 = value.GetGenericArguments();
+                return TODO_VARIABLE_1[0];
+            }
+            Type TODO_CALCULATION_1()
+            {
+                return typeof(IKeyEqualityComparer<>).MakeGenericType(TODO_CALCULATION());
+            }
+            object? TODO_VARIABLE = provider.GetService(TODO_CALCULATION_1());
+            if (!(TODO_VARIABLE is null))
             {
                 return false;
             }

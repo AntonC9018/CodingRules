@@ -24,9 +24,10 @@ are in [artifacts/test-latency/REPORT.md](artifacts/test-latency/REPORT.md).
 - For a broad local check, exclude the heavyweight package tests:
   `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName!~Package`.
 - Do not run `dotnet pack` or the package tests while developing. They spawn
-  consumer builds and formatters, so they dominate implementation time. Run them
-  once at the end. Set `PACKAGE_TESTING_DIRECTORY` to a directory with a packed
-  candidate to test that file, as CI does.
+  consumer builds and formatters, so they dominate implementation time. When the
+  change is done, run them once with `--filter FullyQualifiedName~Package`. They
+  pack the project themselves, unless `PACKAGE_TESTING_DIRECTORY` is a directory
+  with an already packed `.nupkg`.
 - Avoid running heavy validation (solution tests, package tests) concurrently on
   this machine; scheduler, CPU, memory, and disk contention have caused
   multi-minute timeouts. The full suite must end green.

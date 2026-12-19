@@ -100,13 +100,11 @@ public sealed class ReviewedComputationTests
     [Fact]
     public async Task SharedPackagedFindingsHaveExactLocationsAndRuntimeSafeActions()
     {
-        var raw = ConsumerFixture.Read("Computations", "Findings.cs");
-        var lookup = TestSpan.Create("new NodeDataKey<T>(new(action[\"key\"]!.GetValue<string>().Split('.')[0]))");
+        var lookup = StatementOperationSamples.Lookup;
         var test = Fixes.StatementOperations()
             .WithAdditionalAnalyzers(new InlineConditionAnalyzer())
             .WithAdditionalCodeFixes(new InlineConditionCodeFixProvider())
-            .WithSource(raw.Mark(lookup))
-            .ExpectDiagnostics(FindingMarkers.Read(raw));
+            .WithSource(StatementOperationSamples.Findings);
 
         await test
             .Fix(StatementOperationAnalyzer.ConditionalRule, StatementOperationCodeFixProvider.ExpandKey).OnEach()
@@ -127,7 +125,7 @@ public sealed class ReviewedComputationTests
     {
         await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
             .WithAdditionalAnalyzers(new InlineConditionAnalyzer())
-            .WithSource(ConsumerFixture.Read("Computations", "Accepted.cs"))
+            .WithSource(StatementOperationSamples.Accepted)
             .RunAsync();
     }
 

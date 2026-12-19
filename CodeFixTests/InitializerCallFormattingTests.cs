@@ -574,7 +574,7 @@ public sealed partial class FormattingReuseTests
                 .WithSource(text)
                 .WithOption("csharp_preserve_single_line_blocks", "true")
                 .WithOption("csharp_new_line_before_members_in_object_initializers", "true")
-                .WithSeverity("RCS0053", ReportDiagnostic.Warn)
+                .WithSeverity(RoslynatorIds.ListFormatting, ReportDiagnostic.Warn)
                 .ExpectDiagnostic(InitializerCallLayoutAnalyzer.InitializerRule)
                 .ExpectDiagnostic(InitializerCallLayoutAnalyzer.ArgumentRule);
         }
@@ -588,7 +588,7 @@ public sealed partial class FormattingReuseTests
         var upstream = typeof(Roslynator.Formatting.CSharp.AccessorListAnalyzer).Assembly.GetTypes()
             .Where(type => !type.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(type))
             .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!)
-            .Single(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == "RCS0053"));
+            .Single(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == RoslynatorIds.ListFormatting));
 
         await Configured(formattedText)
             .WithAdditionalAnalyzers(upstream)

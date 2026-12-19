@@ -1,0 +1,25 @@
+using System.Linq;
+
+static partial class C
+{
+    public static bool Compound(int[] ids, int[] parents) => ids.Any(id =>
+    {
+        if (!(IsLab(id)))
+        {
+            return false;
+        }
+        if (!(parents.Any(parent => parent == id)))
+        {
+            return false;
+        }
+        return true;
+    });
+    public static bool Deep(int[] ids, int[] parents) => ids.Any(id =>
+    {
+        if (parents.All(parent => ids.Any(child => child == parent)))
+        {
+            return true;
+        }
+        return false;
+    });
+}

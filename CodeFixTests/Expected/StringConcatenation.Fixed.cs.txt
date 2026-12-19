@@ -8,7 +8,6 @@ public static class C
 {
     private static string identifier = "";
 
-    // Complete A10 call at ScheduleLib 12e601e, CalendarSync.cs:232-247.
     public static void Desired(int index, Event ev)
     {
         Report(
@@ -29,7 +28,6 @@ public static class C
             $"Create event [{index}]: {ev.Summary}; {ev.Start?.DateTimeDateTimeOffset}–{ev.End?.DateTimeDateTimeOffset}; {string.Join(", ", ev.Recurrence ?? [])}");
     }
 
-    // Complete A10 acquisition at the same pin, CliSettings.Writes.cs:106-109.
     public static async Task<string> Lock(string? file, CancellationToken cancellationToken)
     {
         await using var lease = await LocalFileLock.Acquire(

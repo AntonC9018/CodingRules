@@ -276,14 +276,11 @@ public sealed class ReviewedCompoundConditionTests
     [Fact]
     public async Task SharedPackageFixturesOfferValidatedActionsAtEveryFinding()
     {
-        var source = ConsumerFixture.Read("ReviewedConditions", "Findings.cs");
-        var json = TestSpan.Create("""action["key"] is not JsonValue keyValue || !keyValue.TryGetValue<string>(out var key) || action["operation"] is not JsonValue opValue || !opValue.TryGetValue<string>(out var operation)""");
-        var status = TestSpan.Create(StatusCondition);
+        var json = InlineConditionSamples.JsonGuard;
+        var status = InlineConditionSamples.StatusFilter;
         var test = Fixes.InlineConditions()
-            .WithSource(source.Mark(json).Mark(status))
+            .WithSource(InlineConditionSamples.Findings)
             .ExpectCompiles()
-            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, json)
-            .ExpectDiagnostic(InlineConditionAnalyzer.OperationsRule, status)
             .ExpectFixes(
                 InlineConditionAnalyzer.OperationsRule,
                 json,

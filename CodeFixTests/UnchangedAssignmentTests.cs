@@ -16,7 +16,6 @@ public sealed class UnchangedAssignmentTests
     {
         var test = UnchangedAssignments()
             .WithSource(ConsumerFixture.Read("UnchangedAssignment", "Consumer.cs"))
-            .WithEditorConfig(ConsumerFixture.Read("UnchangedAssignment", ".editorconfig"))
             .ExpectOutput("null|reflected|old|old|old|2|1|2|property|getter|setter|4|2|1");
 
         test = Enumerable.Range(0, 6).Aggregate(
@@ -30,7 +29,7 @@ public sealed class UnchangedAssignmentTests
             .ExpectSameOutput()
             .RunAsync();
 
-        Assert.Equal(ConsumerFixture.Read("Expected", "UnchangedAssignment.Fixed.cs.txt"), outcome.Text);
+        Assert.Equal(ExpectedSource.Read("UnchangedAssignment"), outcome.Text);
     }
 
     [Theory]

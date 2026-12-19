@@ -1,0 +1,34 @@
+using System.Linq;
+
+public sealed record Frame(int State);
+
+public static class Consumer
+{
+    public static int Cast(long pid)
+    {
+        if (pid > 0)
+        {
+            return (int) pid;
+        }
+
+        return 0;
+    }
+
+    public static bool Branch(bool value)
+    {
+        if (value)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    public static int[] Chain(int[] values) => values.Where(value => value > 0)
+        .Select(value => value)
+        .ToArray();
+    public static int[] Short(int[] values) => values.Skip(1).ToArray();
+    public static Frame Update(Frame frame) => frame with
+    {
+        State = 1,
+    };
+}

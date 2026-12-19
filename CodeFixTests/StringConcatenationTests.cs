@@ -50,7 +50,7 @@ public sealed partial class StringConcatenationTests
         var candidates = typeof(Roslynator.CSharp.Analysis.UseBlockBodyOrExpressionBodyAnalyzer).Assembly.GetTypes()
             .Where(type => !type.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(type))
             .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!)
-            .Where(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == "RCS1267"))
+            .Where(analyzer => analyzer.SupportedDiagnostics.Any(rule => rule.Id == RoslynatorIds.StringConcatToInterpolation))
             .ToArray();
         Assert.NotEmpty(candidates);
 
@@ -66,9 +66,9 @@ public sealed partial class StringConcatenationTests
                 }
                 """)
             .WithOption("dotnet_analyzer_diagnostic.severity", "none")
-            .WithSeverity("RCS1267", ReportDiagnostic.Warn)
+            .WithSeverity(RoslynatorIds.StringConcatToInterpolation, ReportDiagnostic.Warn)
             .WithAdditionalAnalyzers(candidates)
-            .ExpectDiagnostic("RCS1267", span)
+            .ExpectDiagnostic(RoslynatorIds.StringConcatToInterpolation, span)
             .RunAsync();
     }
 
@@ -78,7 +78,7 @@ public sealed partial class StringConcatenationTests
         const string expected = "desired--123|.lock|calendar.lock|~123";
         var test = StringConcatenations()
             .WithSource(ConsumerFixture.Read("StringConcatenation", "Consumer.cs"))
-            .WithEditorConfig(ConsumerFixture.Read("StringConcatenation", ".editorconfig"))
+            .WithOption("csharp_space_after_cast", "true")
             .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, severity: DiagnosticSeverity.Warning)
             .ExpectDiagnostic(StringConcatenationAnalyzer.Rule, severity: DiagnosticSeverity.Warning)
             .ExpectOutput(expected);
@@ -98,7 +98,7 @@ public sealed partial class StringConcatenationTests
             .ExpectSameOutput()
             .RunAsync();
 
-        Assert.Equal(ConsumerFixture.Read("Expected", "StringConcatenation.Fixed.cs.txt"), fixedOutcome.Text);
+        Assert.Equal(ExpectedSource.Read("StringConcatenation"), fixedOutcome.Text);
         Assert.Equal(await Bindings(original.Document), await Bindings(fixedOutcome.Document));
     }
 
@@ -116,7 +116,6 @@ public sealed partial class StringConcatenationTests
 
         var test = StringConcatenations()
             .WithSource(source)
-            .WithEditorConfig(ConsumerFixture.Read("StringConcatenation", ".editorconfig"))
             .WithSeverity(StringConcatenationAnalyzer.Rule, severity)
             .ExpectCompiles();
 

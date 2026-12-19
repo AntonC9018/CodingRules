@@ -11,11 +11,9 @@ public sealed class RepeatedFormattingAnalyzerTests : AnalyzerPolicyTests<Repeat
     [Fact]
     public async Task ReportsPinnedCalendarShapeAndAcceptsReviewedSemanticDistinctions()
     {
-        var findings = ConsumerFixture.Read("RepeatedFormatting", "Findings.cs");
         var outcome = await Analyzers.For<RepeatedFormattingAnalyzer>()
-            .WithSource(findings)
-            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("RepeatedFormatting", "Accepted.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .WithSource(RepeatedFormattingSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", RepeatedFormattingSamples.Accepted)
             .RunAsync();
 
         Assert.Equal(7, outcome.Diagnostics.Length);

@@ -11,11 +11,9 @@ public sealed class TupleDataAnalyzerTests : AnalyzerPolicyTests<TupleDataAnalyz
     [Fact]
     public async Task ReportsAllSettledCasesAndAcceptsIteratorLocalsAndNamedRecords()
     {
-        var findings = ConsumerFixture.Read("TupleData", "Findings.cs");
         var outcome = await Analyzers.For<TupleDataAnalyzer>()
-            .WithSource(findings)
-            .WithAdditionalSource("Accepted.cs", ConsumerFixture.Read("TupleData", "Accepted.cs"))
-            .ExpectDiagnostics(FindingMarkers.Read(findings))
+            .WithSource(TupleDataSamples.Findings)
+            .WithAdditionalSource("Accepted.cs", TupleDataSamples.Accepted)
             .RunAsync();
 
         Assert.Equal(

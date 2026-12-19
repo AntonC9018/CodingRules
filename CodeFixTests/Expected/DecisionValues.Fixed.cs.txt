@@ -1,0 +1,34 @@
+public static class Findings
+{
+    public static bool First(bool flag)
+    {
+        bool TODO_CONDITION()
+        {
+            if (!flag)
+            {
+                return false;
+            }
+            return true;
+        }
+        bool value = TODO_CONDITION();
+        return value;
+    }
+
+    public static bool Nested(bool first, bool second)
+    {
+        bool TODO_CONDITION()
+        {
+            if (first)
+            {
+                return true;
+            }
+            if (!second)
+            {
+                return first;
+            }
+            return false;
+        }
+        bool result = TODO_CONDITION();
+        return result;
+    }
+}

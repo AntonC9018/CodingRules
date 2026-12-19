@@ -16,7 +16,7 @@ namespace CodingRules;
 public sealed partial class FormattingReuseTests
 {
     private static readonly DiagnosticDescriptor Rcs1016 = new UseBlockBodyOrExpressionBodyAnalyzer()
-        .SupportedDiagnostics.Single(descriptor => descriptor.Id == "RCS1016");
+        .SupportedDiagnostics.Single(descriptor => descriptor.Id == RoslynatorIds.BlockOrExpressionBody);
 
     private static readonly string GlobalConfig = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CodingRules.globalconfig"));
 
@@ -73,7 +73,7 @@ public sealed partial class FormattingReuseTests
                 foreach (var descriptor in analyzer.SupportedDiagnostics)
                 {
                     if (descriptor.CustomTags.Contains(WellKnownDiagnosticTags.NotConfigurable)) continue;
-                    var severity = descriptor.Id is "RCS0042" or "RCS1016" ? "warning" : "none";
+                    var severity = descriptor.Id is RoslynatorIds.AccessorLayout or RoslynatorIds.BlockOrExpressionBody ? "warning" : "none";
                     Assert.Contains($"dotnet_diagnostic.{descriptor.Id}.severity = {severity}\n", config);
                 }
             }
@@ -146,8 +146,8 @@ public sealed partial class FormattingReuseTests
                 }
                 """)
             // Only the multiline arrow, not the '+' placement.
-            .ExpectDiagnostic("RCS1016")
-            .Fix("RCS1016").OnSingle()
+            .ExpectDiagnostic(RoslynatorIds.BlockOrExpressionBody)
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnSingle()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -188,8 +188,8 @@ public sealed partial class FormattingReuseTests
                     }
                 }
                 """)
-            .ExpectDiagnostic("RCS0042")
-            .Fix("RCS0042").OnSingle()
+            .ExpectDiagnostic(RoslynatorIds.AccessorLayout)
+            .Fix(RoslynatorIds.AccessorLayout).OnSingle()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -227,7 +227,7 @@ public sealed partial class FormattingReuseTests
                 }
                 """)
             .ExpectDiagnosticCount(Rcs1016, 6)
-            .Fix("RCS1016").OnEach()
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnEach()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -270,7 +270,7 @@ public sealed partial class FormattingReuseTests
             .WithOption("tab_width", "4")
             .WithOption("end_of_line", endOfLine)
             .WithSource(source)
-            .Fix("RCS1016").OnEach()
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnEach()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -301,7 +301,7 @@ public sealed partial class FormattingReuseTests
                         """);
                 }
                 """")
-            .Fix("RCS1016").OnEach()
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnEach()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .ExpectSameOutput()
@@ -321,7 +321,7 @@ public sealed partial class FormattingReuseTests
                         2);
                 }
                 """)
-            .Fix("RCS1016").OnSingle()
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnSingle()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -353,8 +353,8 @@ public sealed partial class FormattingReuseTests
             .WithEditorConfig(GlobalConfigAsEditorConfig)
             .WithSource(source)
             .ExpectCompiles()
-            .ExpectDiagnostic("RCS1016")
-            .ExpectNoFix("RCS1016")
+            .ExpectDiagnostic(RoslynatorIds.BlockOrExpressionBody)
+            .ExpectNoFix(RoslynatorIds.BlockOrExpressionBody)
             .RunAsync();
 
         var suppressed = await FormattingFixes()
@@ -412,7 +412,7 @@ public sealed partial class FormattingReuseTests
                 """)
             .ExpectCompiles()
             .ExpectDiagnosticCount(Rcs1016, 2)
-            .Fix("RCS1016").OnEach()
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnEach()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -459,7 +459,7 @@ public sealed partial class FormattingReuseTests
                 """)
             .ExpectCompiles()
             .ExpectDiagnosticCount(Rcs1016, 10)
-            .Fix("RCS1016").OnEach()
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnEach()
             .ExpectCompiles()
             .ExpectNoDiagnostics()
             .RunAsync();
@@ -469,7 +469,7 @@ public sealed partial class FormattingReuseTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData("RCS1016.UseBlockBody")]
+    [InlineData(RoslynatorIds.BlockOrExpressionBody + ".UseBlockBody")]
     public async Task ExportedFixAllSkipsUnsafeDiagnosticsAndStillFixesSafeBodies(string? equivalenceKey)
     {
         var fixture = ConsumerFixture.Read("Formatting", "TaskLike.cs");
@@ -599,7 +599,7 @@ public sealed partial class FormattingReuseTests
                         b;
                 }
                 """)
-            .Fix("RCS0042").OnSingle()
+            .Fix(RoslynatorIds.AccessorLayout).OnSingle()
             .Fix(LeadingBooleanOperatorAnalyzer.Rule).OnSingle()
             .Fix(Rcs1016).OnSingle()
             .ExpectCompiles()
@@ -623,16 +623,16 @@ public sealed partial class FormattingReuseTests
         await FormattingFixes()
             .WithOption("csharp_preserve_single_line_blocks", "false")
             .WithSource(source)
-            .ExpectDiagnostic("RCS0042")
-            .Fix("RCS0042").OnSingle()
-            .ExpectDiagnostic("RCS0042")
+            .ExpectDiagnostic(RoslynatorIds.AccessorLayout)
+            .Fix(RoslynatorIds.AccessorLayout).OnSingle()
+            .ExpectDiagnostic(RoslynatorIds.AccessorLayout)
             .RunAsync();
 
         var supported = await FormattingFixes()
             .WithOption("csharp_preserve_single_line_blocks", "true")
             .WithSource(source)
-            .ExpectDiagnostic("RCS0042")
-            .Fix("RCS0042").OnSingle()
+            .ExpectDiagnostic(RoslynatorIds.AccessorLayout)
+            .Fix(RoslynatorIds.AccessorLayout).OnSingle()
             .ExpectNoDiagnostics()
             .RunAsync();
 
@@ -643,7 +643,7 @@ public sealed partial class FormattingReuseTests
             .RunAsync();
 
         await FormattingAnalyzers()
-            .WithSeverity("RCS0042", ReportDiagnostic.Suppress)
+            .WithSeverity(RoslynatorIds.AccessorLayout, ReportDiagnostic.Suppress)
             .WithSource(source)
             .RunAsync();
     }

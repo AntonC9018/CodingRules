@@ -8,7 +8,6 @@ public class C
     private object? Effectful { get => current; set { writes++; current = value; } }
     private object? this[int index] { get => current; set { writes++; current = value; } }
 
-    // ScheduleLib 12e601e, CliSettings.Removals.cs:271-275 (A13).
     private static object? Traverse(object? value, PropertyInfo[] members)
     {
         object? current = value;

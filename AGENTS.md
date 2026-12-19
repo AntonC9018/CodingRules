@@ -27,5 +27,6 @@ are in [artifacts/test-latency/REPORT.md](artifacts/test-latency/REPORT.md).
   consumer builds and formatters, so they dominate implementation time. Run them
   once at the end. Set `PACKAGE_TESTING_DIRECTORY` to a directory with a packed
   candidate to test that file, as CI does.
-- Avoid running heavy validation (solution tests, package tests) concurrently on this machine; scheduler, CPU, memory, and disk
-  contention have caused multi-minute timeouts. The full suite must end green.
+- Avoid running heavy validation (solution tests, package tests) concurrently on
+  this machine; scheduler, CPU, memory, and disk contention have caused
+  multi-minute timeouts. The full suite must end green.

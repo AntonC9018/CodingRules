@@ -141,15 +141,14 @@ scoped suppressions and independent CR1000 configuration.
 All normal fixtures must compile before analyzer expectations are checked.
 
 ```sh
-dotnet pack Package/CodingRules.Package.csproj -c Release --output artifacts/ticket06
-python3 build/verify-overload-consumer.py artifacts/ticket06
+dotnet test CodeFixTests -c Release --filter FullyQualifiedName~PackagedManualRuleTests.OverloadConfiguration
 ```
 
-The shared manual-consumer harness restores the exact archive from a local-only
+The test restores the exact archive from a local-only
 feed into an empty cache. It verifies fourteen exact positive locations, accepted
 and generated sources with no findings, unchanged source after a CR1001 fixer
 pass, warnings-as-errors failure, and actual editorconfig error/disabled behavior.
-CI runs this gate against the same archive as all existing consumer gates.
+CI runs this test against the release candidate.
 Publishing and downstream API migration are separate work.
 
 ## Comparer representation overloads

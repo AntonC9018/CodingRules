@@ -85,16 +85,12 @@ provider identity, null shapes, nested callable boundaries and invalid/custom AP
 The compiled shared `CodeFixTests/Consumers/RepeatedFormatting/Findings.cs` and
 `Accepted.cs` fixtures supply seven positive locations, the exact A14 chains,
 matching/mismatching formats/providers and justified independent policies.
-`build/verify-repeated-formatting-consumer.py` registers the isolated package
-regression using the existing manual-consumer harness. For the final stable
-candidate only, run:
+The packaged rule has its own test, which CI runs against the release candidate:
 
 ```sh
-python3 build/verify-repeated-formatting-consumer.py artifacts/release
+dotnet test CodeFixTests -c Release --filter FullyQualifiedName~PackagedManualRuleTests.RepeatedFormatting
 ```
 
-The gate checks exact warning locations, accepted/generated cases, unchanged
+The test checks exact warning locations, accepted/generated cases, unchanged
 source in a fixer host, warnings-as-errors and actual editorconfig disabled/error
-behavior against the supplied archive. Package execution is deferred until all
-tickets are complete; no package build, consumer gate, or CI enablement is part
-of this ticket's validation.
+behavior.

@@ -108,13 +108,11 @@ overrides. Nine exact positive locations share the same analyzer/package fixture
 `Accepted.cs` supplies the attribute wrappers, abstract/static/sealed/value cases,
 COM-import constraint and justified suppressions.
 
-The isolated regression is registered for the final stable candidate only:
+The packaged rule has its own test, which CI runs against the release candidate:
 
 ```sh
-python3 build/verify-sealed-classes-consumer.py artifacts/release
+dotnet test CodeFixTests -c Release --filter FullyQualifiedName~PackagedManualRuleTests.SealedClasses
 ```
 
 It checks exact warnings, accepted/generated cases, unchanged source in the CLI
-fixer host, warnings-as-errors, and real editorconfig none/error transport using
-the supplied archive. Package execution is deferred until all tickets are done;
-no pack, consumer gate execution or CI enablement is included in ticket 13.
+fixer host, warnings-as-errors, and real editorconfig none/error transport.

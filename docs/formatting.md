@@ -182,18 +182,15 @@ The unmodified binaries are Apache-2.0; CodingRules source
 remains MIT. Required license, NOTICE and credit/provenance are shipped under
 `third-party/roslynator`. The package declares `MIT AND Apache-2.0`.
 
-Run the repeatable consumer gate:
+Run the packaged consumer test:
 
 ```sh
-python3 build/verify-formatting-consumer.py
-# Or verify an already-packed artifact, as CI does:
-python3 build/verify-formatting-consumer.py path/to/Anton.CodingRules.0.1.0.nupkg
+dotnet test CodeFixTests -c Release --filter FullyQualifiedName~PackagedFormattingTests
 ```
 
 It uses a fresh cache, an Anton-only local feed and a consumer referencing only
 Anton.CodingRules. Before adding the shipped CLI configuration it asserts
-exactly twenty-one ordinary-build warnings: one RCS0042, six RCS1016, two CR0800,
-eight CR0801 and four CR0802.
+the exact number of ordinary-build warnings of each rule.
 It then applies actual exported fixes through `dotnet format`, compares exact
 source with `CodeFixTests/Expected/Formatting.Fixed.cs.txt` and
 `CodeFixTests/Expected/InitializerCalls.Fixed.cs.txt` and

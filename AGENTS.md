@@ -22,12 +22,10 @@ are in [artifacts/test-latency/REPORT.md](artifacts/test-latency/REPORT.md).
 
 - Run the focused tests for the code you changed first (targeted `--filter`).
 - For a broad local check, exclude the heavyweight package tests:
-  `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName!~PackageConsumptionTests`.
-- Do not run `dotnet pack` or the `build/verify-*-consumer.py` gates while
-  developing. `PackageConsumptionTests` and those gates each repack the package
-  and spawn consumer builds/formatters, so they dominate implementation time.
-  Run them once at the end, against a single stable candidate package, and in
-  CI. The gates accept an explicit package path so one candidate can be reused.
-- Avoid running heavy validation (solution tests, package tests, consumer
-  gates) concurrently on this machine; scheduler, CPU, memory, and disk
+  `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName!~Package`.
+- Do not run `dotnet pack` or the package tests while developing. They spawn
+  consumer builds and formatters, so they dominate implementation time. Run them
+  once at the end. Set `PACKAGE_TESTING_DIRECTORY` to a directory with a packed
+  candidate to test that file, as CI does.
+- Avoid running heavy validation (solution tests, package tests) concurrently on this machine; scheduler, CPU, memory, and disk
   contention have caused multi-minute timeouts. The full suite must end green.

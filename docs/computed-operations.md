@@ -94,13 +94,10 @@ pipeline enumeration/failure, guarded reflection queries and provider failures,
 nullable service-result naming, nested lookup receiver/constructor order and JSON
 failures, and handler constructor/append gating.
 
-CI registers `build/verify-computation-consumer.py artifacts/release`. The gate
-requires an existing candidate package and never repacks it. It checks all six
-exact warning locations, severity-none/error and warnings-as-errors transport,
+CI runs `PackagedFixableRuleTests.Computations` against the release candidate. It
+checks all five exact warning locations, severity-none/error and warnings-as-errors transport,
 generated/accepted source stability, packaged fixing convergence, identical runtime
-output, and a stable second formatting pass. Its execution is intentionally
-reserved for the single final candidate after all tickets; this slice validates
-the shared fixture in process without running that gate.
+output, and a stable second formatting pass.
 
 ## Downstream usability follow-up
 

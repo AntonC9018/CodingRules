@@ -7,7 +7,7 @@
     <None Include="Consumers/**/.editorconfig"
           Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Expected/*.Fixed.cs.txt" CopyToOutputDirectory="PreserveNewest" />
-    <PackageReference Include="Anton.SourceGeneration.PackageTesting" Version="1.0.0" />
+    <PackageReference Include="Anton.SourceGeneration.PackageTesting" Version="1.1.0" />
     <PackageReference Include="Roslynator.Analyzers" Version="5.0.1" PrivateAssets="all" IncludeAssets="none" GeneratePathProperty="true" />
     <PackageReference Include="Roslynator.Formatting.Analyzers" Version="5.0.1" PrivateAssets="all" IncludeAssets="none" GeneratePathProperty="true" />
     <!-- Use the exact same host assets as the packed consumer, without running

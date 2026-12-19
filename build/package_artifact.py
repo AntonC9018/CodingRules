@@ -1,13 +1,11 @@
-"""Smoke-test the release nupkg, then record its bytes and CI provenance."""
+"""Check the metadata of the tested release nupkg, then record its bytes and CI provenance."""
 
 import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -57,37 +55,6 @@ def package_metadata(path):
     return version, commit
 
 
-def smoke_test(package, version):
-    with tempfile.TemporaryDirectory(prefix="codingrules-package-") as directory:
-        consumer = Path(directory)
-        feed = consumer / "feed"
-        feed.mkdir()
-        shutil.copy2(package, feed)
-        shutil.copy2(ROOT / "global.json", consumer)
-        shutil.copy2(ROOT / "CodeFixTests/Consumers/ExplicitReturnDecision/Consumer.cs", consumer)
-        project = ET.parse(ROOT / "CodeFixTests/Consumers/ExplicitReturnDecision/Consumer.csproj")
-        package_reference = project.find("./ItemGroup/PackageReference")
-        package_reference.set("Version", version)
-        project.write(consumer / "Consumer.csproj", encoding="utf-8")
-        config = ET.Element("configuration")
-        sources = ET.SubElement(config, "packageSources")
-        ET.SubElement(sources, "clear")
-        feed_path = str(feed)
-        ET.SubElement(sources, "add", key="tested-package", value=feed_path)
-        ET.SubElement(sources, "add", key="nuget.org", value="https://api.nuget.org/v3/index.json")
-        config_tree = ET.ElementTree(config)
-        config_tree.write(consumer / "NuGet.Config", encoding="utf-8")
-        packages_directory = consumer / "packages"
-        packages_path = str(packages_directory)
-        env = dict(os.environ, NUGET_PACKAGES=packages_path)
-        command = ["dotnet", "build", "Consumer.csproj", "-c", "Release", "--no-incremental"]
-        result = subprocess.run(command, cwd=consumer, env=env, text=True, capture_output=True)
-        require(result.returncode != 0, "Packaged analyzer did not reject the diagnostic fixture")
-        require("error CR0001" in result.stdout, result.stdout + result.stderr)
-        shutil.copyfile(ROOT / "CodeFixTests/Expected/ExplicitReturnDecision.Fixed.cs.txt", consumer / "Consumer.cs")
-        subprocess.run(command, cwd=consumer, env=env, check=True)
-
-
 def main():
     output_path = Path(sys.argv[1])
     directory = output_path.resolve()
@@ -106,7 +73,6 @@ def main():
         commit_output = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
         commit = commit_output.strip()
     require(repository_commit == commit, "Package repository commit differs from tested source")
-    smoke_test(package, version)
     repository = os.environ.get("GITHUB_REPOSITORY", "AntonC9018/CodingRules")
     run_id_text = os.environ.get("GITHUB_RUN_ID", "0")
     run_id = int(run_id_text)
@@ -130,7 +96,7 @@ def main():
     manifest_text = manifest_json + "\n"
     manifest_path = directory / "manifest.json"
     manifest_path.write_text(manifest_text)
-    message = f"Tested {package.name} at {commit}; SHA-256 {manifest['sha256']}"
+    message = f"Recorded {package.name} at {commit}; SHA-256 {manifest['sha256']}"
     print(message)
 
 

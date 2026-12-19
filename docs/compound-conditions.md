@@ -108,16 +108,14 @@ program and compares the complete trace, including all six matched statuses.
 ```sh
 dotnet test CodingRules.slnx -c Release -p:WarningsNotAsErrors=NU1902%3BNU1903
 python3 -m unittest discover -s build/tests -v
-dotnet pack Package/CodingRules.Package.csproj -c Release --output /tmp/cr08-package
-python3 build/verify-condition-consumer.py /tmp/cr08-package
 ```
 
 `%3B` escapes the advisory-list separator for MSBuild; this keeps the existing
-NU1902/NU1903 test dependency exception command-scoped. The package gate uses a
+NU1902/NU1903 test dependency exception command-scoped. `PackagedFixableRuleTests.ReviewedConditions` uses a
 fresh cache and a local feed with no remote sources. It verifies exact findings,
 accepted/generated source stability, warnings-as-errors and editorconfig
 severity, exported fixes, unchanged runtime behavior and a byte-identical subsequent
 fix pass. The .NET CLI chooses one action equivalence key per provider/pass;
 mixed extraction-only filters and expansion-only out guards use a bounded
-workflow of up to three passes, with strictly fewer findings on each pass. CI runs this gate against the exact release candidate. Shared setup also serves
-the existing tuple and contract manual gates.
+workflow of up to three passes. CI runs this test against the exact release
+candidate.

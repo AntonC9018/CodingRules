@@ -1,23 +1,10 @@
-# Configure serialization through a builder
+# Configure an operation with several forms through a builder
 
-For the ScheduleLib serializer discussed in Q17, use a reusable builder to
-configure the operation: input schedule, output stream or path, and optional
-hash defaulting to empty. Supply cancellation at ExecuteAsync. The exact
-construction API, including state passed to a static configuration callback,
-is an implementation choice.
+An operation with more than one parameter, where one of them has several forms, gets a builder:
+for example a serializer that writes to a stream or to a path.
+Each form becomes a builder method with one parameter, and cancellation is passed on execution.
+Overloads with a single parameter are fine.
 
-Grouping only the schedule and hash into a record was rejected as an unhelpful
-abstraction. The builder should accommodate alternate output forms and defaults,
-rather than proliferating positional overloads. Repeated argument plumbing
-elsewhere warrants a builder or cohesive context, with semantic review by agents.
-
-Required input/output configuration must be checked manually by agents for now,
-with appropriate runtime validation. Staged-generator alternatives do not match
-the maintainer's intended API. The [RequiredStep analyzer experiment](../required-builder-steps-proposal.md)
-is recorded for later, including inferred coverage through overloads and
-higher-level helpers; no implementation is requested now.
-
-The general builder rule applies when an operation has more than one parameter
-and at least one parameter has alternative overload forms (Q19), including static
-operations. Single-parameter overloads remain allowed. Ordinary instance-method
-parameter grouping remains open in the [discussion record](../schedulelib-follow-up.md#overload-scope-and-usage-context-q19q20).
+We rejected a record that groups the remaining parameters, because such a group has no meaning of
+its own. We also rejected builders with a type per stage, because of the API they force on callers.
+So a missing required step is found by review and by runtime checks, not by the compiler.

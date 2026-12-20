@@ -57,7 +57,6 @@ public class Consumer
             return System.Math.Abs(
                 /* preserve argument */ -4);
         }
-
         return Local();
     }
 

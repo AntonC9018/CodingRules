@@ -166,8 +166,8 @@ public sealed class Utf8LiteralCodeFixProvider : CodeFixProvider
     {
         var leading = statement.GetLeadingTrivia();
         var indentation = ConditionSiteRewrites.Indentation(leading);
-        var lineBreak = statement.GetTrailingTrivia().LastOrDefault(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia));
-        var separator = lineBreak.IsKind(SyntaxKind.EndOfLineTrivia) ? lineBreak : SyntaxFactory.Space;
+        var endsLine = statement.GetTrailingTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia));
+        var separator = endsLine ? SyntaxFactory.ElasticCarriageReturnLineFeed : SyntaxFactory.Space;
         var declaration = SyntaxFactory.ParseStatement($"byte[] {name} = {copy.ToFullString()};")
             .WithLeadingTrivia(leading)
             .WithTrailingTrivia(separator);

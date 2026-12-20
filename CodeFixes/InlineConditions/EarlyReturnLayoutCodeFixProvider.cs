@@ -31,10 +31,15 @@ public sealed class EarlyReturnLayoutCodeFixProvider : CodeFixProvider
         if (decision.Else.GetLeadingTrivia().Any(trivia => !trivia.IsKind(SyntaxKind.WhitespaceTrivia)
                 && !trivia.IsKind(SyntaxKind.EndOfLineTrivia))) return;
         var index = block.Statements.IndexOf(decision);
-        var changedBlock = block.WithStatements(block.Statements.Replace(decision, decision.WithElse(null))
-            .InsertRange(index + 1, statements)).WithAdditionalAnnotations(Formatter.Annotation);
+        var exit = decision.WithElse(null);
+        // The else can start on the line where the branch ends; the code after it can't.
+        if (!exit.GetTrailingTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)))
+            exit = exit.WithTrailingTrivia(exit.GetTrailingTrivia().Add(SyntaxFactory.ElasticCarriageReturnLineFeed));
+        var changedBlock = block.WithStatements(block.Statements
+            .Replace(decision, exit.WithAdditionalAnnotations(Formatter.Annotation))
+            .InsertRange(index + 1, statements.Select(statement => statement.WithAdditionalAnnotations(Formatter.Annotation))));
         var changed = context.Document.WithSyntaxRoot(root!.ReplaceNode(block, changedBlock));
-        changed = await Formatter.FormatAsync(changed, Formatter.Annotation, cancellationToken: context.CancellationToken).ConfigureAwait(false);
+        changed = await GeneratedSyntaxFormatter.FormatAsync(changed, context.Document, context.CancellationToken).ConfigureAwait(false);
         // A layout rewrite must not alter implicit CallerArgumentExpression text.
         var originalModel = await context.Document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false);
         if (originalModel is null || CallerInformation.AffectedDefaults(decision, decision, originalModel)) return;

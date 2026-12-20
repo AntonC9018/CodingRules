@@ -24,8 +24,9 @@ public sealed class FluentChainLayoutCodeFixProvider : CodeFixProvider
         if (call is null || model is null || call.Ancestors().OfType<InterpolatedStringExpressionSyntax>().Any()
             || CallerInformation.AffectedDefaults(call, call, model)) return;
         var text = await context.Document.GetTextAsync(context.CancellationToken).ConfigureAwait(false);
-        if (!FluentChainLayoutAnalyzer.TryGetChange(call, text, out var change)) return;
-        var changes = FluentChainLayoutAnalyzer.TryGetArgumentChange(call, text, out var argumentChange)
+        var newline = await GeneratedSyntaxFormatter.NewLineAsync(context.Document, context.CancellationToken).ConfigureAwait(false);
+        if (!FluentChainLayoutAnalyzer.TryGetChange(call, text, newline, out var change)) return;
+        var changes = FluentChainLayoutAnalyzer.TryGetArgumentChange(call, text, newline, out var argumentChange)
             ? new[] { argumentChange, change } : new[] { change };
         context.RegisterCodeFix(CodeAction.Create("Put the chained call on a new line",
             _ => Task.FromResult(context.Document.WithText(text.WithChanges(changes))), DiagnosticIds.FluentChainLayout), context.Diagnostics);

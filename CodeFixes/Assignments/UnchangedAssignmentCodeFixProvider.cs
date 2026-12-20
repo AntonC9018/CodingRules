@@ -51,7 +51,7 @@ public sealed class UnchangedAssignmentCodeFixProvider : CodeFixProvider
         if (assignment is null || model is null
             || UnchangedAssignmentPlan.Create(assignment, model, token) is not { } plan) return null;
         var changed = document.WithSyntaxRoot(root!.ReplaceNode(plan.Owner, plan.Replacement.WithAdditionalAnnotations(Formatter.Annotation)));
-        changed = await Formatter.FormatAsync(changed, Formatter.Annotation, cancellationToken: token).ConfigureAwait(false);
+        changed = await GeneratedSyntaxFormatter.FormatAsync(changed, document, token).ConfigureAwait(false);
         // Validate the saved text, rather than relying on construction annotations.
         var text = await changed.GetTextAsync(token).ConfigureAwait(false);
         var after = SavedSource.Compile(model, text, token);

@@ -24,9 +24,10 @@ public sealed class ExceptionContextCodeFixProvider : CodeFixProvider
         context.RegisterCodeFix(CodeAction.Create("Generate exception with typed context (changes exact exception type)",
             async token =>
             {
-                var changed = root!.ReplaceNode(plan.Container, plan.Container.ReplaceNode(plan.Creation, plan.Replacement)
-                    .AddMembers(plan.Declaration).WithAdditionalAnnotations(Formatter.Annotation));
-                return await Formatter.FormatAsync(context.Document.WithSyntaxRoot(changed), Formatter.Annotation, cancellationToken: token).ConfigureAwait(false);
+                var changed = root!.ReplaceNode(plan.Container, plan.Container
+                    .ReplaceNode(plan.Creation, plan.Replacement.WithAdditionalAnnotations(Formatter.Annotation))
+                    .AddMembers(plan.Declaration.WithAdditionalAnnotations(Formatter.Annotation)));
+                return await GeneratedSyntaxFormatter.FormatAsync(context.Document.WithSyntaxRoot(changed), context.Document, token).ConfigureAwait(false);
             }, nameof(ExceptionContextCodeFixProvider)), context.Diagnostics);
     }
 }

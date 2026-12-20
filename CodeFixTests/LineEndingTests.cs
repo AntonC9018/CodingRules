@@ -1,0 +1,204 @@
+using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Testing;
+using Roslynator.CSharp.Analysis;
+using SourceGeneration.Testing;
+using Xunit;
+
+namespace CodingRules;
+
+/// <summary>Fixes write the line ending of the edited file, or the configured one.</summary>
+public sealed class LineEndingTests
+{
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task RequiredBraces(string lineBreak)
+    {
+        await KeepsLineEnding<BracesAndCastSpacingAnalyzer, BracesAndCastSpacingCodeFixProvider>(
+            BracesAndCastSpacingAnalyzer.BracesRule.Id,
+            lineBreak,
+            """
+            class C
+            {
+                static int M(bool flag)
+                {
+                    if (flag)
+                        return 1;
+                    return 2;
+                }
+            }
+            """,
+            """
+            class C
+            {
+                static int M(bool flag)
+                {
+                    if (flag)
+                    {
+                        return 1;
+                    }
+                    return 2;
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task ElseAfterExit(string lineBreak)
+    {
+        await KeepsLineEnding<EarlyReturnLayoutAnalyzer, EarlyReturnLayoutCodeFixProvider>(
+            EarlyReturnLayoutAnalyzer.Rule.Id,
+            lineBreak,
+            """
+            class C
+            {
+                static int M(bool flag)
+                {
+                    if (flag) {
+                        return 1;
+                    } else {
+                        System.Console.WriteLine();
+                        return 2;
+                    }
+                }
+            }
+            """,
+            """
+            class C
+            {
+                static int M(bool flag)
+                {
+                    if (flag)
+                    {
+                        return 1;
+                    }
+                    System.Console.WriteLine();
+                    return 2;
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task ExceptionContext(string lineBreak)
+    {
+        await KeepsLineEnding<ExceptionContextAnalyzer, ExceptionContextCodeFixProvider>(
+            ExceptionContextAnalyzer.Rule.Id,
+            lineBreak,
+            """
+            class C
+            {
+                static int Untouched( int x )=>x;
+                static void M(string field, int count)
+                {
+                    throw new System.NotSupportedException($"Unknown field {field}: {count}");
+                }
+            }
+            """,
+            """
+            class C
+            {
+                static int Untouched( int x )=>x;
+                static void M(string field, int count)
+                {
+                    throw new UnknownFieldException(field, count);
+                }
+                internal sealed class UnknownFieldException : global::System.NotSupportedException
+                {
+                    public string Field { get; }
+                    public int Count { get; }
+                    public UnknownFieldException(string field, int count) : base($"Unknown field {field}: {count}")
+                    {
+                        Field = field;
+                        Count = count;
+                    }
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task ExpressionBody(string lineBreak)
+    {
+        await KeepsLineEnding<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(
+            RoslynatorIds.BlockOrExpressionBody,
+            lineBreak,
+            """
+            class C
+            {
+                static int M(int value) => System.Math.Abs(
+                    value);
+            }
+            """,
+            """
+            class C
+            {
+                static int M(int value)
+                {
+                    return System.Math.Abs(
+                        value);
+                }
+            }
+            """,
+            [("roslynator_body_style", "block"), ("dotnet_diagnostic.RCS1016.severity", "warning")]);
+    }
+
+    [Theory]
+    [InlineData("\n", "crlf", "\r\n")]
+    [InlineData("\r\n", "lf", "\n")]
+    public async Task InsertedBreaksUseTheConfiguredLineEnding(string existing, string setting, string generated)
+    {
+        var initializer = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
+            .WithOption("end_of_line", setting)
+            .WithSource("class C { public int A; static C M() => new C { A = 1 }; }" + existing)
+            .Fix(InitializerCallLayoutAnalyzer.InitializerRule).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+        AssertInsertedBreaks(initializer.Text);
+
+        var chain = await Fixes.For<FluentChainLayoutAnalyzer, FluentChainLayoutCodeFixProvider>(Projects.Preview)
+            .WithOption("end_of_line", setting)
+            .WithSource("class C { static string M(string s) => s.Trim().ToLower().ToUpper().Trim(); }" + existing)
+            .Fix(FluentChainLayoutAnalyzer.Rule).OnEach()
+            .ExpectCompiles()
+            .RunAsync();
+        AssertInsertedBreaks(chain.Text);
+
+        void AssertInsertedBreaks(string text)
+        {
+            Assert.EndsWith("}" + existing, text);
+            var inserted = text[..^existing.Length];
+            Assert.Contains(generated, inserted);
+            Assert.Equal(inserted.ReplaceLineEndings(generated), inserted);
+        }
+    }
+
+    private static async Task KeepsLineEnding<TAnalyzer, TCodeFix>(
+        string diagnosticId,
+        string lineBreak,
+        string source,
+        string expected,
+        (string Name, string Value)[]? options = null)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+        where TCodeFix : CodeFixProvider, new()
+    {
+        var test = (options ?? []).Aggregate(
+            Fixes.For<TAnalyzer, TCodeFix>(Projects.Preview),
+            (chain, option) => chain.WithOption(option.Name, option.Value));
+
+        var outcome = await test
+            .WithSource(source.ReplaceLineEndings(lineBreak))
+            .Fix(diagnosticId).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Equal(expected.ReplaceLineEndings(lineBreak), outcome.Text);
+    }
+}

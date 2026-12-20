@@ -41,7 +41,7 @@ public sealed class BracesAndCastSpacingCodeFixProvider : CodeFixProvider
             .WithAdditionalAnnotations(Formatter.Annotation);
         var changed = context.Document.WithSyntaxRoot(root.ReplaceNode(statement, block));
         context.RegisterCodeFix(CodeAction.Create("Add braces",
-            cancellation => Formatter.FormatAsync(changed, Formatter.Annotation, cancellationToken: cancellation),
+            cancellation => GeneratedSyntaxFormatter.FormatAsync(changed, context.Document, cancellation),
             DiagnosticIds.RequiredBraces), diagnostic);
     }
 }

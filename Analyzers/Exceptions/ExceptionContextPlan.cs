@@ -78,6 +78,10 @@ internal sealed class ExceptionContextPlan
             + exception.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " { " + properties
             + " public " + name + "(" + parameters + ") : base(" + rendered + ") { " + assignments + " } }");
         if (declaration is null || declaration.ContainsDiagnostics) return null;
+        // Parsed line breaks are fixed; elastic ones get the ending of the edited file.
+        declaration = declaration.ReplaceTrivia(
+            declaration.DescendantTrivia().Where(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)),
+            (_, _) => SyntaxFactory.ElasticCarriageReturnLineFeed);
         var replacement = SyntaxFactory.ObjectCreationExpression(SyntaxFactory.IdentifierName(name))
             .WithArgumentList(SyntaxFactory.ArgumentList(SyntaxFactory.SeparatedList(fields.Select(field => SyntaxFactory.Argument(field.Value)))))
             .WithTriviaFrom(creation);

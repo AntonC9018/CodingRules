@@ -36,7 +36,7 @@ public sealed class FluentChainLayoutAnalyzer : DiagnosticAnalyzer
         context.ReportDiagnostic(Diagnostic.Create(Rule, separator.GetLocation()));
     }
 
-    public static bool TryGetChange(InvocationExpressionSyntax call, SourceText text, out TextChange change)
+    public static bool TryGetChange(InvocationExpressionSyntax call, SourceText text, string newline, out TextChange change)
     {
         change = default;
         if (IsShortChain(call, text)) return false;
@@ -47,14 +47,12 @@ public sealed class FluentChainLayoutAnalyzer : DiagnosticAnalyzer
         if (!whitespace.All(char.IsWhiteSpace) || whitespace.IndexOfAny(['\r', '\n']) >= 0) return false;
         var line = text.Lines.GetLineFromPosition(receiver.SpanStart);
         var indentation = new string(text.ToString(line.Span).TakeWhile(character => character is ' ' or '\t').ToArray());
-        var newline = text.Lines.Select(item => text.ToString(TextSpan.FromBounds(item.End, item.EndIncludingLineBreak)))
-            .FirstOrDefault(value => value.Length > 0) ?? "\n";
-        var continuation = TryGetArgumentChange(call, text, out _) ? "        " : "    ";
+        var continuation = TryGetArgumentChange(call, text, newline, out _) ? "        " : "    ";
         change = new TextChange(gap, newline + indentation + continuation);
         return true;
     }
 
-    public static bool TryGetArgumentChange(InvocationExpressionSyntax call, SourceText text, out TextChange change)
+    public static bool TryGetArgumentChange(InvocationExpressionSyntax call, SourceText text, string newline, out TextChange change)
     {
         change = default;
         var argument = call.Ancestors().OfType<ArgumentSyntax>().FirstOrDefault();
@@ -65,8 +63,6 @@ public sealed class FluentChainLayoutAnalyzer : DiagnosticAnalyzer
         if (!text.ToString(gap).All(char.IsWhiteSpace)) return false;
         var line = text.Lines.GetLineFromPosition(list.Parent!.SpanStart);
         var indentation = new string(text.ToString(line.Span).TakeWhile(c => c is ' ' or '\t').ToArray());
-        var newline = text.Lines.Select(item => text.ToString(TextSpan.FromBounds(item.End, item.EndIncludingLineBreak)))
-            .FirstOrDefault(value => value.Length > 0) ?? "\n";
         change = new TextChange(gap, newline + indentation + "    ");
         return true;
     }

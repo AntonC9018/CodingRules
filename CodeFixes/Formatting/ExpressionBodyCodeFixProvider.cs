@@ -28,8 +28,7 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
             document = await ChangeAsync(document, diagnostic.Location.SourceSpan.Start, context.CancellationToken)
                 .ConfigureAwait(false);
         }
-        return await Formatter.FormatAsync(document, Formatter.Annotation, cancellationToken: context.CancellationToken)
-            .ConfigureAwait(false);
+        return document;
     });
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
@@ -37,7 +36,7 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
         var changed = await ChangeAsync(context.Document, context.Span.Start, context.CancellationToken).ConfigureAwait(false);
         if (ReferenceEquals(changed, context.Document)) return;
         context.RegisterCodeFix(CodeAction.Create("Use block body",
-            cancellationToken => Formatter.FormatAsync(changed, Formatter.Annotation, cancellationToken: cancellationToken),
+            _ => Task.FromResult(changed),
             "RCS1016.UseBlockBody"), context.Diagnostics);
     }
 
@@ -77,8 +76,8 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
         };
         if (replacement is null) return document;
         var changedRoot = root.ReplaceNode(declaration, replacement.WithAdditionalAnnotations(Formatter.Annotation));
-        return await Formatter.FormatAsync(document.WithSyntaxRoot(changedRoot), Formatter.Annotation,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return await GeneratedSyntaxFormatter.FormatAsync(document.WithSyntaxRoot(changedRoot), document, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static async Task<ExpressionSyntax> IndentExpressionAsync(Document document, ArrowExpressionClauseSyntax arrow,

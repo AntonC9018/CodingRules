@@ -6,29 +6,105 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Formatting;
+using Microsoft.CodeAnalysis.Options;
+using Microsoft.CodeAnalysis.Text;
+
+#pragma warning disable RS0030 // This is the one place that may use the banned formatting APIs.
 
 namespace CodingRules;
 
 /// <summary>
-/// Formats syntax a fix generated (nodes carrying <see cref="Formatter.Annotation"/>)
-/// with the line endings the edited file already uses. Generated code stays compact:
-/// no blank line separates it from its neighbours, and a declared type stays on the
-/// line of its name.
+/// The only place that formats fixed code and chooses its line endings, so that every
+/// fix writes the line endings of the edited file. Other code can't call the Roslyn
+/// formatter: build/BannedSymbols.txt forbids it.
 /// </summary>
 internal static class GeneratedSyntaxFormatter
 {
+    /// <summary>
+    /// Formats the nodes that carry <see cref="Formatter.Annotation"/>. Generated code stays
+    /// compact: no blank line separates it from its neighbours, and a declared type stays
+    /// on the line of its name.
+    /// </summary>
     public static async Task<Document> FormatAsync(Document changed, Document original, CancellationToken token)
     {
-        var options = await changed.GetOptionsAsync(token).ConfigureAwait(false);
         var newline = await NewLineAsync(original, token).ConfigureAwait(false);
-        var formattingOptions = options.WithChangedOption(FormattingOptions.NewLine, changed.Project.Language, newline);
         var root = await changed.GetSyntaxRootAsync(token).ConfigureAwait(false);
         if (root is not null)
         {
             changed = changed.WithSyntaxRoot(Compact(UseNewLine(root, newline), newline));
         }
 
-        return await Formatter.FormatAsync(changed, Formatter.Annotation, formattingOptions, token).ConfigureAwait(false);
+        return await FormatAnnotatedAsync(changed, newline, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Formats the nodes that carry <see cref="Formatter.Annotation"/> with the formatter's own
+    /// blank lines, and gives every line break in and around them the same ending.
+    /// </summary>
+    public static async Task<Document> FormatWithBlankLinesAsync(Document changed, Document original, CancellationToken token)
+    {
+        var newline = await NewLineAsync(original, token).ConfigureAwait(false);
+        var formatted = await FormatAnnotatedAsync(changed, newline, token).ConfigureAwait(false);
+        var root = await formatted.GetSyntaxRootAsync(token).ConfigureAwait(false);
+        if (root is null) return formatted;
+        var lineBreaks = root.GetAnnotatedNodes(Formatter.Annotation)
+            .SelectMany(node => node.DescendantTrivia())
+            .Where(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia))
+            .Distinct();
+        return formatted.WithSyntaxRoot(root.ReplaceTrivia(lineBreaks, (_, _) => SyntaxFactory.EndOfLine(newline)));
+    }
+
+    /// <summary>Formats a span of a document whose text was edited.</summary>
+    public static async Task<Document> FormatSpanAsync(Document changed, TextSpan span, Document original, CancellationToken token)
+    {
+        var newline = await NewLineAsync(original, token).ConfigureAwait(false);
+        var options = await OptionsAsync(changed, newline, token).ConfigureAwait(false);
+        return await Formatter.FormatAsync(changed, span, options, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The line ending for generated code. A recognised end_of_line setting wins, then the
+    /// file's first line break; a file on one line gets the default of the workspace.
+    /// </summary>
+    public static async Task<string> NewLineAsync(Document document, CancellationToken token)
+    {
+        var tree = await document.GetSyntaxTreeAsync(token).ConfigureAwait(false);
+        if (tree is not null
+            && document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions(tree)
+                .TryGetValue("end_of_line", out var configured))
+        {
+            switch (configured.Trim())
+            {
+                case "lf":
+                    return "\n";
+                case "crlf":
+                    return "\r\n";
+                case "cr":
+                    return "\r";
+            }
+        }
+
+        var text = await document.GetTextAsync(token).ConfigureAwait(false);
+        var firstLine = text.Lines[0];
+        if (firstLine.EndIncludingLineBreak > firstLine.End)
+        {
+            return text.ToString(TextSpan.FromBounds(firstLine.End, firstLine.EndIncludingLineBreak));
+        }
+
+        var options = await document.GetOptionsAsync(token).ConfigureAwait(false);
+        return options.GetOption(FormattingOptions.NewLine, document.Project.Language);
+    }
+
+    private static async Task<Document> FormatAnnotatedAsync(Document changed, string newline, CancellationToken token)
+    {
+        var options = await OptionsAsync(changed, newline, token).ConfigureAwait(false);
+        return await Formatter.FormatAsync(changed, Formatter.Annotation, options, token).ConfigureAwait(false);
+    }
+
+    private static async Task<OptionSet> OptionsAsync(Document document, string newline, CancellationToken token)
+    {
+        var options = await document.GetOptionsAsync(token).ConfigureAwait(false);
+        return options.WithChangedOption(FormattingOptions.NewLine, document.Project.Language, newline);
     }
 
     /// <summary>
@@ -83,7 +159,8 @@ internal static class GeneratedSyntaxFormatter
                 ? trailing : trailing.Add(SyntaxFactory.EndOfLine(newline)));
         }
 
-        if ((change & Change.SpaceAfter) != 0 && token.TrailingTrivia.Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)))
+        if ((change & Change.SpaceAfter) != 0 && token.TrailingTrivia.Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia))
+            && token.TrailingTrivia.All(trivia => trivia.Kind() is SyntaxKind.EndOfLineTrivia or SyntaxKind.WhitespaceTrivia))
         {
             token = token.WithTrailingTrivia(SyntaxFactory.Space);
         }
@@ -103,28 +180,4 @@ internal static class GeneratedSyntaxFormatter
     private static bool IsDeclaredTypeEnd(SyntaxToken token) => token.Parent?.AncestorsAndSelf().OfType<TypeSyntax>().LastOrDefault() is { } type
         && type.GetLastToken() == token
         && type.Parent is VariableDeclarationSyntax or LocalFunctionStatementSyntax or MethodDeclarationSyntax or ParameterSyntax;
-
-    // A recognised end_of_line setting wins; otherwise the file's first line break decides.
-    private static async Task<string> NewLineAsync(Document document, CancellationToken token)
-    {
-        var tree = await document.GetSyntaxTreeAsync(token).ConfigureAwait(false);
-        if (tree is not null
-            && document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions(tree)
-                .TryGetValue("end_of_line", out var configured))
-        {
-            switch (configured)
-            {
-                case "lf":
-                    return "\n";
-                case "crlf":
-                    return "\r\n";
-                case "cr":
-                    return "\r";
-            }
-        }
-
-        var text = (await document.GetTextAsync(token).ConfigureAwait(false)).ToString();
-        var firstNewline = text.IndexOf('\n');
-        return firstNewline > 0 && text[firstNewline - 1] == '\r' ? "\r\n" : "\n";
-    }
 }

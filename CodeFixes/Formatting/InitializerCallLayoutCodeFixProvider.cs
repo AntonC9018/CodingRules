@@ -4,7 +4,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
@@ -45,11 +44,12 @@ public sealed class InitializerCallLayoutCodeFixProvider : CodeFixProvider
     private static async Task<Document> ApplyAsync(Document document, SyntaxNode node, CancellationToken token)
     {
         var text = await document.GetTextAsync(token).ConfigureAwait(false);
-        var changes = InitializerCallLayoutAnalyzer.GetChanges(node, text);
+        var newline = await GeneratedSyntaxFormatter.NewLineAsync(document, token).ConfigureAwait(false);
+        var changes = InitializerCallLayoutAnalyzer.GetChanges(node, text, newline, out _);
         if (changes.IsEmpty) return document;
         var changed = document.WithText(text.WithChanges(changes));
         var length = node.Span.Length + changes.Sum(change => (change.NewText?.Length ?? 0) - change.Span.Length);
-        changed = await Formatter.FormatAsync(changed, new TextSpan(node.SpanStart, length), cancellationToken: token)
+        changed = await GeneratedSyntaxFormatter.FormatSpanAsync(changed, new TextSpan(node.SpanStart, length), document, token)
             .ConfigureAwait(false);
         // Start from source text so validation observes compiler values for the
         // final saved layout, including indentation introduced by the formatter.

@@ -33,23 +33,24 @@ public sealed class InitializerCallLayoutAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.ObjectInitializerExpression, SyntaxKind.WithInitializerExpression, SyntaxKind.ArgumentList);
     }
 
+    // A report depends only on whether there are changes, not on their line ending.
+    private const string AnyNewLine = "\n";
+
     private static void Analyze(SyntaxNodeAnalysisContext context)
     {
         var text = context.Node.SyntaxTree.GetText(context.CancellationToken);
-        var changes = GetChanges(context.Node, text, out var rule);
+        var changes = GetChanges(context.Node, text, AnyNewLine, out var rule);
         if (changes.IsEmpty) return;
         context.ReportDiagnostic(Diagnostic.Create(rule, context.Node.GetFirstToken().GetLocation()));
     }
 
-    public static ImmutableArray<TextChange> GetChanges(SyntaxNode node, SourceText text) => GetChanges(node, text, out _);
-
-    public static ImmutableArray<TextChange> GetChanges(SyntaxNode node, SourceText text, out DiagnosticDescriptor rule)
+    public static ImmutableArray<TextChange> GetChanges(SyntaxNode node, SourceText text, string newline, out DiagnosticDescriptor rule)
     {
         rule = InitializerRule;
         if (node.ContainsDiagnostics || node.ContainsDirectives) return ImmutableArray<TextChange>.Empty;
         if (node is ArgumentListSyntax arguments)
         {
-            var argumentChanges = ArgumentChanges(arguments, text, out var isSoleConstruction);
+            var argumentChanges = ArgumentChanges(arguments, text, newline, out var isSoleConstruction);
             rule = isSoleConstruction ? ArgumentRule : ChoppedArgumentRule;
             return argumentChanges;
         }
@@ -61,7 +62,6 @@ public sealed class InitializerCallLayoutAnalyzer : DiagnosticAnalyzer
             || initializer.Expressions.Count < 1) return ImmutableArray<TextChange>.Empty;
 
         var changes = ImmutableArray.CreateBuilder<TextChange>();
-        var newline = Newline(text);
         var previous = initializer.OpenBraceToken;
         if (initializer.Parent is BaseObjectCreationExpressionSyntax creation)
         {
@@ -124,7 +124,7 @@ public sealed class InitializerCallLayoutAnalyzer : DiagnosticAnalyzer
     }
 
     private static ImmutableArray<TextChange> ArgumentChanges(ArgumentListSyntax arguments, SourceText text,
-        out bool isSoleConstruction)
+        string newline, out bool isSoleConstruction)
     {
         isSoleConstruction = false;
         // Only ordinary invocation and object-creation lists are in scope.
@@ -167,10 +167,6 @@ public sealed class InitializerCallLayoutAnalyzer : DiagnosticAnalyzer
         var continuationLine = text.Lines.GetLineFromPosition(continuation.SpanStart);
         var indentation = new string(text.ToString(continuationLine.Span)
             .TakeWhile(character => character is ' ' or '\t').ToArray());
-        return ImmutableArray.Create(new TextChange(gapToFirst, Newline(text) + indentation));
+        return ImmutableArray.Create(new TextChange(gapToFirst, newline + indentation));
     }
-
-    private static string Newline(SourceText text) => text.Lines
-        .Select(line => text.ToString(TextSpan.FromBounds(line.End, line.EndIncludingLineBreak)))
-        .FirstOrDefault(value => value.Length > 0) ?? "\n";
 }

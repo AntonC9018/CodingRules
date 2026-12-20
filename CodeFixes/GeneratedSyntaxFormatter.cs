@@ -21,12 +21,6 @@ namespace CodingRules;
 internal static class GeneratedSyntaxFormatter
 {
     /// <summary>
-    /// Marks code that a fix reuses inside generated syntax. It isn't compacted, because a
-    /// call in it can observe its text through CallerArgumentExpression.
-    /// </summary>
-    public static readonly SyntaxAnnotation Reused = new();
-
-    /// <summary>
     /// Formats the nodes that carry <see cref="Formatter.Annotation"/>. Generated code stays
     /// compact: no blank line separates it from its neighbours, and a declared type stays
     /// on the line of its name.
@@ -120,8 +114,7 @@ internal static class GeneratedSyntaxFormatter
     /// </summary>
     private static SyntaxNode UseNewLine(SyntaxNode root, string newline)
     {
-        var lineBreaks = root.DescendantTrivia().Where(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)
-            && trivia.HasAnnotation(SyntaxAnnotation.ElasticAnnotation));
+        var lineBreaks = root.DescendantTrivia().Where(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia) && IsElastic(trivia));
         return root.ReplaceTrivia(lineBreaks, (_, _) => SyntaxFactory.ElasticEndOfLine(newline));
     }
 
@@ -129,12 +122,14 @@ internal static class GeneratedSyntaxFormatter
     /// The formatter separates a block from the next statement with a blank line
     /// when the trivia between them is elastic, as it is on synthesized tokens.
     /// A concrete line break after each generated closing brace keeps one line.
+    /// Code from the file has no elastic trivia and stays as written, because a call
+    /// in it can observe its text through CallerArgumentExpression.
     /// </summary>
     internal static SyntaxNode Compact(SyntaxNode root, string newline)
     {
-        var generated = root.GetAnnotatedNodes(Formatter.Annotation)
-            .SelectMany(node => node.DescendantTokens(child => !child.HasAnnotation(Reused))).ToArray();
-        var braces = generated.Where(token => token.IsKind(SyntaxKind.CloseBraceToken) && StartsStatement(token.GetNextToken()));
+        var generated = root.GetAnnotatedNodes(Formatter.Annotation).SelectMany(node => node.DescendantTokens()).ToArray();
+        var braces = generated.Where(token => token.IsKind(SyntaxKind.CloseBraceToken) && StartsStatement(token.GetNextToken())
+            && token.TrailingTrivia.Concat(token.GetNextToken().LeadingTrivia).Any(IsElastic));
         var followers = braces.Select(token => token.GetNextToken());
         var typeEnds = generated.Where(IsDeclaredTypeEnd);
         var changes = new Dictionary<SyntaxToken, Change>();
@@ -166,7 +161,7 @@ internal static class GeneratedSyntaxFormatter
                 ? trailing : trailing.Add(SyntaxFactory.EndOfLine(newline)));
         }
 
-        if ((change & Change.SpaceAfter) != 0 && token.TrailingTrivia.Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia))
+        if ((change & Change.SpaceAfter) != 0 && token.TrailingTrivia.Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia) && IsElastic(trivia))
             && token.TrailingTrivia.All(trivia => trivia.Kind() is SyntaxKind.EndOfLineTrivia or SyntaxKind.WhitespaceTrivia))
         {
             token = token.WithTrailingTrivia(SyntaxFactory.Space);
@@ -176,7 +171,9 @@ internal static class GeneratedSyntaxFormatter
     }
 
     private static SyntaxTriviaList Concrete(SyntaxTriviaList trivia) =>
-        SyntaxFactory.TriviaList(trivia.Where(item => !item.HasAnnotation(SyntaxAnnotation.ElasticAnnotation)));
+        SyntaxFactory.TriviaList(trivia.Where(item => !IsElastic(item)));
+
+    private static bool IsElastic(SyntaxTrivia trivia) => trivia.HasAnnotation(SyntaxAnnotation.ElasticAnnotation);
 
     // The first token of a statement, other than a continuation such as else or catch.
     private static bool StartsStatement(SyntaxToken token) =>

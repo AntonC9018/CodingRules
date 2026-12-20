@@ -31,8 +31,12 @@ public sealed class EarlyReturnLayoutCodeFixProvider : CodeFixProvider
         if (decision.Else.GetLeadingTrivia().Any(trivia => !trivia.IsKind(SyntaxKind.WhitespaceTrivia)
                 && !trivia.IsKind(SyntaxKind.EndOfLineTrivia))) return;
         var index = block.Statements.IndexOf(decision);
+        var exit = decision.WithElse(null);
+        // The else can start on the line where the branch ends; the code after it can't.
+        if (!exit.GetTrailingTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)))
+            exit = exit.WithTrailingTrivia(exit.GetTrailingTrivia().Add(SyntaxFactory.ElasticCarriageReturnLineFeed));
         var changedBlock = block.WithStatements(block.Statements
-            .Replace(decision, decision.WithElse(null).WithAdditionalAnnotations(Formatter.Annotation))
+            .Replace(decision, exit.WithAdditionalAnnotations(Formatter.Annotation))
             .InsertRange(index + 1, statements.Select(statement => statement.WithAdditionalAnnotations(Formatter.Annotation))));
         var changed = context.Document.WithSyntaxRoot(root!.ReplaceNode(block, changedBlock));
         changed = await GeneratedSyntaxFormatter.FormatAsync(changed, context.Document, context.CancellationToken).ConfigureAwait(false);

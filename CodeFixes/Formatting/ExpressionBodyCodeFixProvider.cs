@@ -134,9 +134,8 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
     private static StatementSyntax CreateStatement(ExpressionSyntax expression, ISymbol symbol, SyntaxToken semicolon)
     {
         if (expression is ThrowExpressionSyntax throwing)
-            return SyntaxFactory.ThrowStatement(Reused(throwing.Expression)).WithThrowKeyword(throwing.ThrowKeyword)
+            return SyntaxFactory.ThrowStatement(throwing.Expression).WithThrowKeyword(throwing.ThrowKeyword)
                 .WithSemicolonToken(semicolon);
-        expression = Reused(expression);
         if (symbol is IMethodSymbol method)
         {
             if (method.ReturnsVoid) return SyntaxFactory.ExpressionStatement(expression).WithSemicolonToken(semicolon);
@@ -146,9 +145,6 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
                 return SyntaxFactory.ExpressionStatement(expression).WithSemicolonToken(semicolon);
         }
         return SyntaxFactory.ReturnStatement(expression).WithSemicolonToken(semicolon);
-
-        static ExpressionSyntax Reused(ExpressionSyntax node) =>
-            node.WithAdditionalAnnotations(GeneratedSyntaxFormatter.Reused);
     }
 
     private static AccessorListSyntax Getter(BlockSyntax block) => SyntaxFactory.AccessorList(

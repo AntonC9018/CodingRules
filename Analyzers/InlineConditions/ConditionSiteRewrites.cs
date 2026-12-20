@@ -308,13 +308,13 @@ internal static class ConditionSiteRewrites
         // Each statement starts its own line at the original column, so the
         // formatter keeps the relative indentation of continuation lines.
         var indentation = Indentation(statement.GetLeadingTrivia());
-        var lineBreak = statement.GetTrailingTrivia().LastOrDefault(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia));
+        var endsLine = statement.GetTrailingTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia));
         for (var index = 1; index < statements.Count; index++)
         {
             statements[index] = statements[index].WithLeadingTrivia(indentation);
-            if (lineBreak.IsKind(SyntaxKind.EndOfLineTrivia))
+            if (endsLine)
             {
-                statements[index - 1] = statements[index - 1].WithTrailingTrivia(lineBreak);
+                statements[index - 1] = statements[index - 1].WithTrailingTrivia(SyntaxFactory.ElasticCarriageReturnLineFeed);
             }
         }
 

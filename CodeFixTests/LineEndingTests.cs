@@ -153,9 +153,7 @@ public sealed class LineEndingTests
     [Fact]
     public async Task ExpressionBodyKeepsTheLayoutOfTheReusedExpression()
     {
-        var outcome = await Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
-            .WithOption("roslynator_body_style", "block")
-            .WithOption("dotnet_diagnostic.RCS1016.severity", "warning")
+        var outcome = await ExpressionBodies()
             .WithSource("""
                 using System;
                 using System.Runtime.CompilerServices;
@@ -176,9 +174,7 @@ public sealed class LineEndingTests
     [Fact]
     public async Task ExpressionBodyKeepsTheLayoutOfTheThrownExpression()
     {
-        var outcome = await Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
-            .WithOption("roslynator_body_style", "block")
-            .WithOption("dotnet_diagnostic.RCS1016.severity", "warning")
+        var outcome = await ExpressionBodies()
             .WithSource("""
                 using System;
                 using System.Runtime.CompilerServices;
@@ -224,6 +220,156 @@ public sealed class LineEndingTests
             Assert.Equal(inserted.ReplaceLineEndings(generated), inserted);
         }
     }
+
+    [Theory]
+    [InlineData("\n", "crlf", "\r\n")]
+    [InlineData("\r\n", "lf", "\n")]
+    public async Task InsertedStatementsUseTheConfiguredLineEnding(string existing, string setting, string generated)
+    {
+        var literal = await Fixes.For<Utf8LiteralAnalyzer, Utf8LiteralCodeFixProvider>(Projects.Preview)
+            .WithOption("end_of_line", setting)
+            .WithSource("""
+                class C
+                {
+                    static byte[] M()
+                    {
+                        return System.Text.Encoding.UTF8.GetBytes("abc");
+                    }
+                }
+                """.ReplaceLineEndings(existing))
+            .Fix(Utf8LiteralAnalyzer.Rule).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+        Assert.Contains($"\"abc\"u8.ToArray();{generated}        return ret;{existing}", literal.Text);
+
+        var operation = await Fixes.StatementOperations()
+            .WithOption("end_of_line", setting)
+            .WithSource("""
+                class C
+                {
+                    static int Get(int value) { return value; }
+                    static int M(int a)
+                    {
+                        return Get(Get(Get(a)));
+                    }
+                }
+                """.ReplaceLineEndings(existing))
+            .Fix(StatementOperationAnalyzer.NestedRule, StatementOperationCodeFixProvider.ExpandKey).OnEach()
+            .ExpectCompiles()
+            .RunAsync();
+        var body = operation.Text[(operation.Text.IndexOf("M(int a)", StringComparison.Ordinal) + 8)..];
+        var inserted = body[(body.IndexOf('{') + 1)..body.IndexOf("return", StringComparison.Ordinal)].TrimStart();
+        Assert.Contains(generated, inserted);
+        Assert.Equal(inserted.ReplaceLineEndings(generated), inserted);
+    }
+
+    [Fact]
+    public async Task InsertedBreaksInAFileOnOneLineUseTheDefaultLineEnding()
+    {
+        var outcome = await Fixes.For<InitializerCallLayoutAnalyzer, InitializerCallLayoutCodeFixProvider>(Projects.Preview)
+            .WithSource("class C { public int A; static C M() => new C { A = 1 }; }")
+            .Fix(InitializerCallLayoutAnalyzer.InitializerRule).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains(Environment.NewLine, outcome.Text);
+        Assert.Equal(outcome.Text.ReplaceLineEndings(), outcome.Text);
+    }
+
+    private const string LambdaOnOneLine = "() => { if (System.Environment.NewLine == \"\") { } return 1; }";
+
+    [Fact]
+    public async Task ExpressionBodyKeepsTheLayoutOfTheConstructorInitializer()
+    {
+        var outcome = await ExpressionBodies()
+            .WithSource($$"""
+                class Base
+                {
+                    protected Base(System.Func<int> value) { }
+                }
+                class C : Base
+                {
+                    C() : base({{LambdaOnOneLine}}) => System.Console.WriteLine(
+                        1);
+                }
+                """)
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains($"base({LambdaOnOneLine})", outcome.Text);
+    }
+
+    [Fact]
+    public async Task ExpressionBodyKeepsACommentAfterTheReturnType()
+    {
+        var outcome = await ExpressionBodies()
+            .WithSource("""
+                class C
+                {
+                    static int
+                    // Comment
+                    M(int x) => System.Math.Abs(
+                        x);
+                }
+                """)
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains("static int\n    // Comment\n    M(int x)\n    {", outcome.Text.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public async Task RequiredBracesKeepTheLayoutOfTheStatement()
+    {
+        var outcome = await Fixes.For<BracesAndCastSpacingAnalyzer, BracesAndCastSpacingCodeFixProvider>(Projects.Preview)
+            .WithSource($$"""
+                class C
+                {
+                    static System.Func<int> M(bool flag)
+                    {
+                        if (flag)
+                            return {{LambdaOnOneLine}};
+                        return () => 2;
+                    }
+                }
+                """)
+            .Fix(BracesAndCastSpacingAnalyzer.BracesRule).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains($"return {LambdaOnOneLine};", outcome.Text);
+    }
+
+    [Fact]
+    public async Task ElseAfterExitKeepsTheLayoutOfTheBranches()
+    {
+        var outcome = await Fixes.For<EarlyReturnLayoutAnalyzer, EarlyReturnLayoutCodeFixProvider>(Projects.Preview)
+            .WithSource($$"""
+                class C
+                {
+                    static System.Func<int> M(bool flag)
+                    {
+                        if (flag) {
+                            return {{LambdaOnOneLine}};
+                        } else {
+                            return {{LambdaOnOneLine}};
+                        }
+                    }
+                }
+                """)
+            .Fix(EarlyReturnLayoutAnalyzer.Rule).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Equal(3, outcome.Text.Split($"return {LambdaOnOneLine};").Length);
+    }
+
+    private static CodeFixTestBuilder<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider, DefaultVerifier> ExpressionBodies() =>
+        Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
+            .WithOption("roslynator_body_style", "block")
+            .WithOption("dotnet_diagnostic.RCS1016.severity", "warning");
 
     private static async Task KeepsLineEnding<TAnalyzer, TCodeFix>(
         string diagnosticId,

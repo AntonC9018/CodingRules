@@ -21,6 +21,12 @@ namespace CodingRules;
 internal static class GeneratedSyntaxFormatter
 {
     /// <summary>
+    /// Marks code that a fix reuses inside generated syntax. It isn't compacted, because a
+    /// call in it can observe its text through CallerArgumentExpression.
+    /// </summary>
+    public static readonly SyntaxAnnotation Reused = new();
+
+    /// <summary>
     /// Formats the nodes that carry <see cref="Formatter.Annotation"/>. Generated code stays
     /// compact: no blank line separates it from its neighbours, and a declared type stays
     /// on the line of its name.
@@ -126,7 +132,8 @@ internal static class GeneratedSyntaxFormatter
     /// </summary>
     internal static SyntaxNode Compact(SyntaxNode root, string newline)
     {
-        var generated = root.GetAnnotatedNodes(Formatter.Annotation).SelectMany(node => node.DescendantTokens()).ToArray();
+        var generated = root.GetAnnotatedNodes(Formatter.Annotation)
+            .SelectMany(node => node.DescendantTokens(child => !child.HasAnnotation(Reused))).ToArray();
         var braces = generated.Where(token => token.IsKind(SyntaxKind.CloseBraceToken) && StartsStatement(token.GetNextToken()));
         var followers = braces.Select(token => token.GetNextToken());
         var typeEnds = generated.Where(IsDeclaredTypeEnd);

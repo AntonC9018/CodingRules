@@ -150,6 +150,29 @@ public sealed class LineEndingTests
             [("roslynator_body_style", "block"), ("dotnet_diagnostic.RCS1016.severity", "warning")]);
     }
 
+    [Fact]
+    public async Task ExpressionBodyKeepsTheLayoutOfTheReusedExpression()
+    {
+        var outcome = await Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
+            .WithOption("roslynator_body_style", "block")
+            .WithOption("dotnet_diagnostic.RCS1016.severity", "warning")
+            .WithSource("""
+                using System;
+                using System.Runtime.CompilerServices;
+                public static class C
+                {
+                    static string Text(Func<int> value, [CallerArgumentExpression("value")] string text = "") { return text; }
+                    public static string Run() => Text(() => { if (Environment.NewLine == "") { } return 1; });
+                }
+                """)
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnSingle()
+            .ExpectCompiles()
+            .ExpectSameOutput()
+            .RunAsync();
+
+        Assert.Contains("{ if (Environment.NewLine == \"\") { } return 1; }", outcome.Text);
+    }
+
     [Theory]
     [InlineData("\n", "crlf", "\r\n")]
     [InlineData("\r\n", "lf", "\n")]

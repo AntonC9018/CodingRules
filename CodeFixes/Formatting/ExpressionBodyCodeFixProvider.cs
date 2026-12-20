@@ -57,7 +57,7 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
         if (!semicolon.IsKind(SyntaxKind.SemicolonToken)) return document;
 
         var expression = await IndentExpressionAsync(document, arrow, cancellationToken).ConfigureAwait(false);
-        var statement = CreateStatement(expression, symbol, semicolon);
+        var statement = CreateStatement(expression.WithAdditionalAnnotations(GeneratedSyntaxFormatter.Reused), symbol, semicolon);
         var block = SyntaxFactory.Block(statement);
         SyntaxNode? replacement = declaration switch
         {

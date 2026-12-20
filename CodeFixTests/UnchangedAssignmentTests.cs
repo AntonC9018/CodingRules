@@ -636,6 +636,37 @@ public sealed class UnchangedAssignmentTests
         await fixedAll.RunAsync();
     }
 
+    [Theory]
+    [InlineData("void M(int next, bool flag) { current = flag ? current : next; }", "\n")]
+    [InlineData("void M(int next, bool flag) { current = flag ? current : next; }", "\r\n")]
+    [InlineData("void M(int next, bool flag) { current = flag /* keep */ ? current : next; }", "\n")]
+    [InlineData("void M(int next, bool flag) { current = flag /* keep */ ? current : next; }", "\r\n")]
+    [InlineData("int M(int next, bool flag) => current = flag ? current : next;", "\n")]
+    [InlineData("int M(int next, bool flag) => current = flag ? current : next;", "\r\n")]
+    [InlineData("int M(int next, bool flag) => current = flag // keep\n        ? current\n        : Math.Abs(\n            next);", "\n")]
+    [InlineData("int M(int next, bool flag) => current = flag // keep\n        ? current\n        : Math.Abs(\n            next);", "\r\n")]
+    public async Task KeepsTheLineEndingOfTheFile(string member, string lineBreak)
+    {
+        var source = $$"""
+            using System;
+            class C
+            {
+                int current;
+                {{member}}
+            }
+            """.ReplaceLineEndings(lineBreak);
+
+        var outcome = await UnchangedAssignments()
+            .WithSource(source)
+            .Fix(UnchangedAssignmentAnalyzer.Rule).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.NotEqual(source, outcome.Text);
+        Assert.Equal(outcome.Text.ReplaceLineEndings(lineBreak), outcome.Text);
+    }
+
     private static CodeFixTestBuilder<UnchangedAssignmentAnalyzer, UnchangedAssignmentCodeFixProvider, DefaultVerifier> UnchangedAssignments()
     {
         return Fixes.For<UnchangedAssignmentAnalyzer, UnchangedAssignmentCodeFixProvider>(Projects.Preview);

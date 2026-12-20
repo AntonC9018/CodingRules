@@ -47,7 +47,6 @@ public class C
             {
                 return current = "property";
             }
-
             return current;
         }
     }
@@ -59,7 +58,6 @@ public class C
             {
                 return current = "getter";
             }
-
             return current;
         }
         set

@@ -8,7 +8,7 @@ public sealed class PackageContentTests
     private const string AnalyzerDirectory = "analyzers/dotnet/cs/";
 
     [Fact]
-    public Task IncludesRoslynatorWithItsLicenses() =>
+    public Task IncludesItsAnalyzersAndRoslynatorWithLicenses() =>
         VerifyAsync(
             consumer =>
             {
@@ -17,6 +17,9 @@ public sealed class PackageContentTests
                 Assert.Superset(
                     new HashSet<string>
                     {
+                        AnalyzerDirectory + "CodingRules.Analyzers.dll",
+                        AnalyzerDirectory + "CodingRules.CodeFixes.dll",
+                        AnalyzerDirectory + "CodingRules.Shared.dll",
                         "third-party/roslynator/LICENSE.txt",
                         "third-party/roslynator/NOTICE.md",
                         "third-party/roslynator/APACHE-2.0.txt",

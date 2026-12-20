@@ -173,6 +173,28 @@ public sealed class LineEndingTests
         Assert.Contains("{ if (Environment.NewLine == \"\") { } return 1; }", outcome.Text);
     }
 
+    [Fact]
+    public async Task ExpressionBodyKeepsTheLayoutOfTheThrownExpression()
+    {
+        var outcome = await Fixes.For<UseBlockBodyOrExpressionBodyAnalyzer, ExpressionBodyCodeFixProvider>(Projects.Preview)
+            .WithOption("roslynator_body_style", "block")
+            .WithOption("dotnet_diagnostic.RCS1016.severity", "warning")
+            .WithSource("""
+                using System;
+                using System.Runtime.CompilerServices;
+                public static class C
+                {
+                    static Exception Error(Func<int> value, [CallerArgumentExpression("value")] string text = "") { return new Exception(text); }
+                    public static string Run() => throw Error(() => { if (Environment.NewLine == "") { } return 1; });
+                }
+                """)
+            .Fix(RoslynatorIds.BlockOrExpressionBody).OnSingle()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains("throw Error(() => { if (Environment.NewLine == \"\") { } return 1; });", outcome.Text);
+    }
+
     [Theory]
     [InlineData("\n", "crlf", "\r\n")]
     [InlineData("\r\n", "lf", "\n")]

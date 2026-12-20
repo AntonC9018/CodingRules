@@ -12,36 +12,47 @@ concurrency:
 
 jobs:
   publish:
-    name: Verify main artifact and publish
+    name: Publish the tested package
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: read
       actions: read
+      attestations: read
       id-token: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Check out trusted release guards from main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - name: Verify release and retrieve the exact tested package
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 build/prepare_release.py artifacts/publish
+      - name: Download the package from CI
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Expected a v<Version> tag, not $GITHUB_REF_NAME"
+            exit 1
+          fi
+          run=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --branch main --event push \
+            --status success --limit 1 --json databaseId \
+            --jq '.[0].databaseId // error("CI has not passed on main for this commit")')
+          gh run download "$run" --name package
+          # Fails if the version of the package is not that of the tag.
+          mv "Anton.CodingRules.$version.nupkg" package.nupkg
+      - name: Check that CI signed it for this commit of main
+        run: >-
+          gh attestation verify package.nupkg
+          --repo "$GITHUB_REPOSITORY"
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
+          --source-ref refs/heads/main
+          --source-digest "$GITHUB_SHA"
       - name: NuGet login with a temporary publishing key
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: nuget-login
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Publish verified package to NuGet.org
+      - name: Publish the package to NuGet.org
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: >-
-          dotnet nuget push "artifacts/publish/*.nupkg"
+          dotnet nuget push package.nupkg
           --source https://api.nuget.org/v3/index.json
           --api-key "$NUGET_API_KEY" --skip-duplicate

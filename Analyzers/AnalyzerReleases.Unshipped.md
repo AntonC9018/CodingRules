@@ -11,18 +11,18 @@ CR0200 | Readability | Warning | Make mixed Boolean conditions explicit
 CR0201 | Readability | Warning | Split long Boolean conditions
 CR0202 | Readability | Warning | Separate checks on different values, including simple type and single-constant typed property-pattern subjects
 CR0203 | Readability | Warning | Separate producing, transforming and validating operations; preserve terminal throw guards, name the reviewed HTTP status filter and stage framework IServiceProvider.GetService null checks
-CR0204 | Readability | Warning | Linearize three or more repeated alternatives
+CR0204 | Readability | Warning | Linearize three or more alternatives that differ in one constant
 CR0205 | Readability | Warning | Remove else after a terminating return or throw branch
 CR0206 | Readability | Warning | Move multiline lambdas out of if conditions (manual finding)
-CR0300 | Readability | Warning | Name nested arguments; allow one simple direct construction
-CR0301 | Readability | Warning | Assign conditional values to named variables, including composed LINQ branches (ScheduleLib A7)
-CR0302 | Readability | Warning | Separate consumed mutations and computed interpolation; arithmetic/bitwise composition is manual review
+CR0300 | Readability | Warning | Name nested arguments; allow one simple call, chain, construction or interpolation
+CR0301 | Readability | Warning | Assign conditional values to named variables, including composed LINQ branches
+CR0302 | Readability | Warning | Separate consumed mutations and computed interpolation; arithmetic/bitwise composition isn't reported
 CR0303 | Readability | Warning | Name Boolean values assigned by exhaustive adjacent branches with a validated local-function extraction
 CR0400 | Readability | Warning | Name structurally composed delegate projection stages
 CR0402 | Readability | Warning | Make materializer key and element selectors explicit
 CR0403 | Readability | Warning | Expand compound predicates and compact nesting beyond two levels
 CR0404 | Readability | Warning | Name the inner stage of a chain lambda whose expression body contains another lambda (manual finding)
-CR0500 | Readability | Warning | Name arguments with ambiguous same-type roles, including ordinary and target-typed return construction (ScheduleLib A9 regression coverage)
+CR0500 | Readability | Warning | Name arguments with ambiguous same-type roles, including ordinary and target-typed return construction
 CR0600 | Readability | Warning | Represent proven index-search absence in the return type (manual migration)
 CR0601 | Readability | Warning | Check a private helper's proven index-search sentinel before forwarding
 CR0700 | Readability | Warning | Use a span for transient text inspection

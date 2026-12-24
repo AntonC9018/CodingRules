@@ -95,6 +95,19 @@ internal static class GeneratedSyntaxFormatter
         return options.GetOption(FormattingOptions.NewLine, document.Project.Language);
     }
 
+    /// <summary>Lets no other code follow <paramref name="node"/> on its last line.</summary>
+    public static T WithLineEnd<T>(T node)
+        where T : SyntaxNode
+    {
+        var trailing = node.GetTrailingTrivia();
+        if (trailing.Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)))
+        {
+            return node;
+        }
+
+        return node.WithTrailingTrivia(trailing.Add(SyntaxFactory.ElasticCarriageReturnLineFeed));
+    }
+
     private static async Task<Document> FormatAnnotatedAsync(Document changed, string newline, CancellationToken token)
     {
         var options = await OptionsAsync(changed, newline, token).ConfigureAwait(false);
@@ -119,7 +132,7 @@ internal static class GeneratedSyntaxFormatter
     }
 
     /// <summary>
-    /// The formatter separates a block from the next statement with a blank line
+    /// The formatter separates a block from the next statement or switch section with a blank line
     /// when the trivia between them is elastic, as it is on synthesized tokens.
     /// A concrete line break after each generated closing brace keeps one line.
     /// Code from the file has no elastic trivia and stays as written, because a call
@@ -128,7 +141,7 @@ internal static class GeneratedSyntaxFormatter
     internal static SyntaxNode Compact(SyntaxNode root, string newline)
     {
         var generated = root.GetAnnotatedNodes(Formatter.Annotation).SelectMany(node => node.DescendantTokens()).ToArray();
-        var braces = generated.Where(token => token.IsKind(SyntaxKind.CloseBraceToken) && StartsStatement(token.GetNextToken())
+        var braces = generated.Where(token => token.IsKind(SyntaxKind.CloseBraceToken) && FollowsOnNextLine(token.GetNextToken())
             && token.TrailingTrivia.Concat(token.GetNextToken().LeadingTrivia).Any(IsElastic));
         var followers = braces.Select(token => token.GetNextToken());
         var typeEnds = generated.Where(IsDeclaredTypeEnd);
@@ -174,6 +187,11 @@ internal static class GeneratedSyntaxFormatter
         SyntaxFactory.TriviaList(trivia.Where(item => !IsElastic(item)));
 
     private static bool IsElastic(SyntaxTrivia trivia) => trivia.HasAnnotation(SyntaxAnnotation.ElasticAnnotation);
+
+    private static bool FollowsOnNextLine(SyntaxToken token) => StartsStatement(token) || StartsSwitchSection(token);
+
+    private static bool StartsSwitchSection(SyntaxToken token) =>
+        token.Parent?.FirstAncestorOrSelf<SwitchSectionSyntax>() is { } section && section.GetFirstToken() == token;
 
     // The first token of a statement, other than a continuation such as else or catch.
     private static bool StartsStatement(SyntaxToken token) =>

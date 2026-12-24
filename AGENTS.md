@@ -1,23 +1,18 @@
 # CodingRules contributor guidance
 
-- Follow the coding standards in [docs/spec.md](docs/spec.md).
+- Before writing or reviewing C#, read [docs/coding-standards.md](docs/coding-standards.md) and
+  [docs/agent-coding-rules.md](docs/agent-coding-rules.md), which also ships to consumers.
+- Before changing a rule or its fix, read [docs/adr](docs/adr). Report conservatively: every pattern
+  has a fix test, and CR0001 reports only what it can fix.
 - Use the terms of [CONTEXT.md](CONTEXT.md).
-- Record a decision and its reason in `docs/adr/` when the code can't show it. Don't write down
-  history, test results or plans; those belong in Git, pull requests and issues.
-- Report conservatively. CR0001 reports only what it can fix, and every pattern has a fix test.
-- Follow [docs/agent-coding-rules.md](docs/agent-coding-rules.md) when you act on a duplication
-  finding or design a builder.
+- Record a decision and its reason in `docs/adr/` when the code can't show it. History, test results
+  and plans belong in Git, pull requests and issues.
 
 ## Testing
 
-- Run the focused tests for the code you changed first (targeted `--filter`).
-- For a broad local check, exclude the heavyweight package tests:
-  `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName!~Package`.
-- Do not run `dotnet pack` or the package tests while developing. They spawn
-  consumer builds and formatters, so they dominate implementation time. When the
-  change is done, run them once with `--filter FullyQualifiedName~Package`. They
-  pack the project themselves, unless `PACKAGE_TESTING_DIRECTORY` is a directory
-  with an already packed `.nupkg`.
-- Avoid running heavy validation (solution tests, package tests) concurrently on
-  this machine; scheduler, CPU, memory, and disk contention have caused
-  multi-minute timeouts. The full suite must end green.
+- While developing, run only the tests of the code you changed, with `--filter`. Don't run
+  `dotnet pack` or the package tests: they are slow.
+- When the change is done, run these one after the other, never at the same time:
+  1. `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName!~Package`
+  2. `dotnet test CodingRules.slnx -c Release --filter FullyQualifiedName~Package`, which packs the
+     project itself unless `PACKAGE_TESTING_DIRECTORY` holds a packed `.nupkg`.

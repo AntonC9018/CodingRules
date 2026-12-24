@@ -1,6 +1,6 @@
 # CodingRules contributor guidance
 
-- Follow the coding standards in [docs/spec.md](docs/spec.md).
+- Follow [docs/coding-standards.md](docs/coding-standards.md).
 - Use the terms of [CONTEXT.md](CONTEXT.md).
 - Record a decision and its reason in `docs/adr/` when the code can't show it. Don't write down
   history, test results or plans; those belong in Git, pull requests and issues.

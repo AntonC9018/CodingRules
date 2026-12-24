@@ -174,6 +174,7 @@ public sealed class PackagedFixableRuleTests
             BracesAndCastSpacingAnalyzer.BracesRule,
             BracesAndCastSpacingAnalyzer.CastRule,
             FluentChainLayoutAnalyzer.Rule,
+            SwitchSectionBracesAnalyzer.Rule,
         ];
 
         return CodingRulesPackage.Test()
@@ -207,6 +208,17 @@ public sealed class PackagedFixableRuleTests
                     public static int[] Chain(int[] values) => values.Where(value => value > 0).Select(value => value).ToArray();
                     public static int[] Short(int[] values) => values.Skip(1).ToArray();
                     public static Frame Update(Frame frame) => frame with { State = 1 };
+
+                    public static int Select(int kind)
+                    {
+                        switch (kind)
+                        {
+                            case 1:
+                                return 2;
+                            default:
+                                return 3;
+                        }
+                    }
                 }
                 """)
             .ExpectDiagnostic(EarlyReturnLayoutAnalyzer.Rule)
@@ -214,6 +226,7 @@ public sealed class PackagedFixableRuleTests
             .ExpectDiagnostic(BracesAndCastSpacingAnalyzer.BracesRule)
             .ExpectDiagnostic(BracesAndCastSpacingAnalyzer.CastRule)
             .ExpectDiagnosticCount(FluentChainLayoutAnalyzer.Rule, 2)
+            .ExpectDiagnosticCount(SwitchSectionBracesAnalyzer.Rule, 2)
             .Fix(rules)
             .ExpectSource(ExpectedSource.Read("LayoutRules"))
             .ExpectNoDiagnostics()

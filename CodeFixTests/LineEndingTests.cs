@@ -47,6 +47,52 @@ public sealed class LineEndingTests
     [Theory]
     [InlineData("\n")]
     [InlineData("\r\n")]
+    public async Task SwitchSectionBraces(string lineBreak)
+    {
+        await KeepsLineEnding<SwitchSectionBracesAnalyzer, SwitchSectionBracesCodeFixProvider>(
+            SwitchSectionBracesAnalyzer.Rule.Id,
+            lineBreak,
+            """
+            class C
+            {
+                static int M(int kind)
+                {
+                    switch (kind)
+                    {
+                        case 1: System.Console.WriteLine(); return 1;
+                        default:
+                        {
+                            return 2;
+                        }
+                    }
+                }
+            }
+            """,
+            """
+            class C
+            {
+                static int M(int kind)
+                {
+                    switch (kind)
+                    {
+                        case 1:
+                            {
+                                System.Console.WriteLine();
+                                return 1;
+                            }
+                        default:
+                        {
+                            return 2;
+                        }
+                    }
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
     public async Task ElseAfterExit(string lineBreak)
     {
         await KeepsLineEnding<EarlyReturnLayoutAnalyzer, EarlyReturnLayoutCodeFixProvider>(

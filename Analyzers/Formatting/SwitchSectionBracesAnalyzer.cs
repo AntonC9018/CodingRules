@@ -6,6 +6,22 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace CodingRules;
 
+/// <summary>
+/// CR0807 reports a <c>switch</c> section whose statements aren't in one pair of braces. A
+/// section that only holds labels has no statements, so it isn't reported.
+/// </summary>
+/// <remarks>
+/// The code fix adds the braces, except where they would break or change the code. Such a
+/// section is only reported:
+/// <list type="bullet">
+/// <item>its variables, local functions or labels are used in another section, in its own
+/// label or in code that this build leaves out, because braces would hide them;</item>
+/// <item>a <c>goto case</c> or <c>goto default</c> can run it again while a lambda still holds
+/// one of its variables, because each run would then get a new variable;</item>
+/// <item>the added lines would change a value such as <c>[CallerLineNumber]</c>;</item>
+/// <item>its statements contain a preprocessor directive.</item>
+/// </list>
+/// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SwitchSectionBracesAnalyzer : DiagnosticAnalyzer
 {

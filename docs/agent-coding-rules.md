@@ -1,52 +1,34 @@
-# CodingRules guidance for agents
+# CodingRules guidance
 
-Judgments that analyzers cannot make. A package reference to `Anton.CodingRules` alone does not
-make agents read this file. Export it:
-
-```sh
-dotnet msbuild <project>.csproj -t:ExportCodingRulesAgentGuidance \
-  -p:CodingRulesAgentGuidanceDirectory="$PWD/.codingrules"
-```
-
-Add "Read and follow `.codingrules/agent-coding-rules.md`" to the instructions your agent already
-loads, commit the export, and re-export after package updates. Export overwrites the file; keep
-local policy elsewhere.
+Judgments the analyzers can't make.
 
 ## Review duplication by meaning
 
-A duplication diagnostic (such as CR1300) asks for review, not a shared helper. Share a helper only
-when sites express the same operation and policy; otherwise keep them separate with distinct names
-or a narrow suppression stating the reason.
+Share a helper only when the sites express the same operation and policy. Otherwise keep them
+separate, with distinct names or a narrow suppression that states the reason.
 
-## Review repeated argument plumbing
+## Parameters and builders
 
-Carry values forwarded together through several calls or layers in one cohesive type used by every
-layer, delegates included. Group by shared role and lifetime; a partial grouping or a generic
-argument bag does not count.
+- Put values forwarded together through several calls or layers in one cohesive type, used by every
+  layer, delegates included. Group by shared role and lifetime, never partially or in a generic
+  argument bag.
+- Use a builder when an operation has more than one parameter and one of them has alternative
+  overload forms. Pass cancellation at execution.
+- Check that every required setting of a builder is applied on every successful path, reading helper
+  bodies. Keep its runtime checks; don't add analyzers or generators for this.
 
-Use a builder when an operation has more than one parameter and at least one has alternative
-overload forms; one-parameter overloads are fine. Pass cancellation at execution.
+## Messages
 
-## Check builder completeness manually
+- Pass a compound reporting message as a named record struct of the data to a reporting boundary,
+  which renders the text. Short messages and machine strings need no record.
+- Name a constant file glob as a `const`; build a varying one in a named local function.
 
-Before execution, check that every required setting is applied on every successful path, reading
-helper bodies. Keep runtime checks; add no RequiredStep analyzers or staged-builder generators.
+## Formulas and conditions
 
-## Render structured message values at reporting boundaries
-
-Pass compound reporting messages as a named record struct of the data to a reporting boundary that
-renders the text. Short messages and machine strings need no record: name a constant file glob as a
-`const`, and build a varying one in a named local function.
-
-## Review calculation abstractions by meaning
-
-Operator count never justifies splitting a formula; keep it intact behind a meaningful function or
-property. Name an intermediate only when it names a concept, such as `gapCount = count - 1`.
-
-## Keep generated steps readable
-
-- Write extracted conditions and hand-fixed predicates with one guard clause per check and no
-  Boolean variable, as a local function defined before use or a block lambda:
-  `bool IsReady() { if (!a) { return false; } return b; }`.
-- After code fixes, `grep -rn TODO_` and rename each placeholder after its domain meaning.
+- Keep a formula whole, whatever its operator count, behind a meaningful function or property. Name
+  an intermediate only when it names a concept, such as `gapCount = count - 1`.
+- Write an extracted condition as a local function defined before its use, or a block lambda, with
+  one guard clause per check, the last included, and no Boolean variable:
+  `bool IsReady() { if (!a) { return false; } if (b < c) { return false; } return true; }`.
+- After code fixes, rename each `TODO_` placeholder after its domain meaning.
 - Give debug assertions a meaningful message.

@@ -2,7 +2,7 @@
 
 Roslyn analyzers and code fixes for a set of C# coding standards.
 
-The standards and all rules are in [the spec][spec]. Open work is tracked in
+The [coding standards][standards] and [all rules][spec] are in `docs/`. Open work is tracked in
 [GitHub issues][issues].
 
 ## Use
@@ -49,6 +49,7 @@ The package ships agent guidance, which consumers must export explicitly; see
 [consumer agent guidance][consumer-guidance]. A consuming example is in
 `samples/AgentGuidance`.
 
+[standards]: https://github.com/AntonC9018/CodingRules/blob/main/docs/coding-standards.md
 [spec]: https://github.com/AntonC9018/CodingRules/blob/main/docs/spec.md
 [issues]: https://github.com/AntonC9018/CodingRules/issues
 [formatting]: https://github.com/AntonC9018/CodingRules/blob/main/docs/formatting.md

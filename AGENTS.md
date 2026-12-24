@@ -2,8 +2,8 @@
 
 - Before writing or reviewing C#, read [docs/coding-standards.md](docs/coding-standards.md) and
   [docs/agent-coding-rules.md](docs/agent-coding-rules.md), which also ships to consumers.
-- Before changing a rule or its fix, read [docs/spec.md](docs/spec.md). Report conservatively: every
-  pattern has a fix test, and CR0001 reports only what it can fix.
+- Before changing a rule or its fix, read [docs/adr](docs/adr). Report conservatively: every pattern
+  has a fix test, and CR0001 reports only what it can fix.
 - Use the terms of [CONTEXT.md](CONTEXT.md).
 - Record a decision and its reason in `docs/adr/` when the code can't show it. History, test results
   and plans belong in Git, pull requests and issues.

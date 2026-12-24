@@ -2,8 +2,9 @@
 
 Roslyn analyzers and code fixes for a set of C# coding standards.
 
-The [coding standards][standards] and [all rules][spec] are in `docs/`. Open work is tracked in
-[GitHub issues][issues].
+The repository has the [coding standards][standards] and a [list of its rules][rules], where
+"manual" means that there is no fix. The package also turns on [two Roslynator rules][formatting].
+Open work is tracked in [GitHub issues][issues].
 
 ## Use
 
@@ -18,6 +19,9 @@ Diagnostics are warnings by default. Change the severity in `.editorconfig`:
 ```ini
 dotnet_diagnostic.CR0001.severity = error
 ```
+
+A fix can reveal the next finding: a condition gets only one of CR0200 to CR0204 at a time, and an
+operation only one of CR0300 to CR0302.
 
 To apply fixes with `dotnet format`, first copy [these settings][formatting] into your
 `.editorconfig`. Two rules have more options: [CR0500][named-arguments] and [CR1001][overloads].
@@ -50,7 +54,7 @@ The package ships agent guidance, which consumers must export explicitly; see
 `samples/AgentGuidance`.
 
 [standards]: https://github.com/AntonC9018/CodingRules/blob/main/docs/coding-standards.md
-[spec]: https://github.com/AntonC9018/CodingRules/blob/main/docs/spec.md
+[rules]: https://github.com/AntonC9018/CodingRules/blob/main/Analyzers/AnalyzerReleases.Unshipped.md
 [issues]: https://github.com/AntonC9018/CodingRules/issues
 [formatting]: https://github.com/AntonC9018/CodingRules/blob/main/docs/formatting.md
 [overloads]: https://github.com/AntonC9018/CodingRules/blob/main/docs/overload-configuration.md

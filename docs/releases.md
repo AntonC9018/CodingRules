@@ -13,8 +13,9 @@ the signature. CI keeps packages for 90 days; after that, release a new commit.
 ## Setup
 
 - The repository variable `NUGET_USER` is the NuGet.org account.
-- The GitHub environment `release` needs the owner as a required reviewer. Without one, anyone who
-  can push a tag can publish any file, because GitHub runs the `release.yml` of the tagged commit.
+- Anyone who can push a tag can publish any file, because GitHub runs the `release.yml` of the
+  tagged commit. Before you give anyone else write access, make the owner a required reviewer of the
+  GitHub environment `release`.
 - NuGet.org has a [trusted publishing policy][trusted-publishing] for the repository, the workflow
   `release.yml` and the environment `release`, so there is no API key to store.
 

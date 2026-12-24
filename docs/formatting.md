@@ -16,6 +16,10 @@ dotnet_diagnostic.RCS1016.severity = warning
 dotnet_diagnostic.CR0806.severity = warning
 csharp_preserve_single_line_blocks = true
 csharp_new_line_before_members_in_object_initializers = true
+csharp_indent_case_contents_when_block = false
 ```
 
 `csharp_preserve_single_line_blocks = false` contradicts RCS0042: the formatter would undo its fix.
+
+`csharp_indent_case_contents_when_block = false` lines up the braces of a `switch` section with its
+label. C# formatters indent them by default.

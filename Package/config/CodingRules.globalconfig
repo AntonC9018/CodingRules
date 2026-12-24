@@ -7,6 +7,8 @@ global_level = -100
 csharp_preserve_single_line_blocks = true
 csharp_space_after_cast = true
 csharp_prefer_braces = true:warning
+# The braces of a switch section line up with its label.
+csharp_indent_case_contents_when_block = false
 csharp_new_line_before_members_in_object_initializers = true
 roslynator_use_block_body_when_expression_spans_over_multiple_lines = true
 

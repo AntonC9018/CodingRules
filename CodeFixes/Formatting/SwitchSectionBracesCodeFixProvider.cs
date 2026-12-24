@@ -62,23 +62,45 @@ public sealed class SwitchSectionBracesCodeFixProvider : CodeFixProvider
         CancellationToken token)
     {
         var root = await document.GetSyntaxRootAsync(token).ConfigureAwait(false);
-        var changedRoot = root!.ReplaceNodes(sections, (_, section) =>
+        var changedRoot = root!.ReplaceNodes(sections, (original, section) =>
         {
-            var block = ToBlock(section.Statements).WithAdditionalAnnotations(Formatter.Annotation);
+            var block = ToBlock(original.Statements, section.Statements).WithAdditionalAnnotations(Formatter.Annotation);
             return section.WithStatements(SyntaxFactory.SingletonList<StatementSyntax>(block));
         });
         var changed = document.WithSyntaxRoot(changedRoot);
         return await GeneratedSyntaxFormatter.FormatAsync(changed, document, token).ConfigureAwait(false);
     }
 
-    private static BlockSyntax ToBlock(SyntaxList<StatementSyntax> statements)
+    private static BlockSyntax ToBlock(SyntaxList<StatementSyntax> originals, SyntaxList<StatementSyntax> statements)
     {
         if (statements is [BlockSyntax block, var exit] && IsPlainExit(exit))
         {
             return MoveInto(block, exit);
         }
 
-        return SyntaxFactory.Block(statements.Select(GeneratedSyntaxFormatter.WithLineEnd));
+        var openBrace = SyntaxFactory.Token(
+            leading: SyntaxFactory.TriviaList(SyntaxFactory.ElasticMarker),
+            SyntaxKind.OpenBraceToken,
+            trailing: SyntaxFactory.TriviaList(SyntaxFactory.ElasticCarriageReturnLineFeed));
+        var closeBrace = SyntaxFactory.Token(SyntaxKind.CloseBraceToken);
+        var lines = originals.Zip(statements, OnOwnLine);
+        return SyntaxFactory.Block(openBrace, SyntaxFactory.List(lines), closeBrace);
+    }
+
+    /// <summary>
+    /// The formatter moves the continuation lines of a statement as far as its first line, so
+    /// a statement that shared its line has to start at its old column.
+    /// </summary>
+    private static StatementSyntax OnOwnLine(StatementSyntax original, StatementSyntax statement)
+    {
+        if (!statement.HasLeadingTrivia)
+        {
+            var position = original.GetLocation().GetLineSpan().StartLinePosition;
+            var indentation = new string(' ', position.Character);
+            statement = statement.WithLeadingTrivia(SyntaxFactory.Whitespace(indentation));
+        }
+
+        return GeneratedSyntaxFormatter.WithLineEnd(statement);
     }
 
     // Exits that name and evaluate nothing mean the same inside the block as after it.

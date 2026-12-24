@@ -57,6 +57,45 @@ public sealed class SwitchSectionBracesTests
     }
 
     [Fact]
+    public async Task KeepsContinuationLinesNextToTheirStatement()
+    {
+        await FixesAll(
+            """
+            case 1:
+                if (kind > 1
+                    && kind < 3) return;
+                break;
+            case 2: if (kind > 1
+                        && kind < 3) return;
+                break;
+            default: System.Console.WriteLine(); System.Console.WriteLine(
+                                                     kind);
+                break;
+            """,
+            """
+            case 1:
+            {
+                if (kind > 1
+                    && kind < 3) return;
+                break;
+            }
+            case 2:
+            {
+                if (kind > 1
+                    && kind < 3) return;
+                break;
+            }
+            default:
+            {
+                System.Console.WriteLine();
+                System.Console.WriteLine(
+                    kind);
+                break;
+            }
+            """);
+    }
+
+    [Fact]
     public async Task MovesAPlainExitIntoTheExistingBlock()
     {
         await FixesAll(

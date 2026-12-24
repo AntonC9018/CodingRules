@@ -96,6 +96,7 @@ and CR1700 reports the name until you replace it.
 | CR0804 | No space after a cast | Yes |
 | CR0805 | A chain of calls on one line with more than two calls or 90 columns | Yes |
 | CR0806 | The first argument of a wrapped list on the line of the call | Yes |
+| CR0807 | A `switch` section whose statements aren't in one pair of braces | Yes |
 | [CR0900](tuple-data.md) | Tuples as data in results, parameters and collections | No |
 | [CR1000](contract-parameters.md) | More than three parameters in a contract | No |
 | [CR1001](overload-configuration.md) | Overloads that differ in one parameter type | No |
@@ -116,6 +117,8 @@ Not obvious from the table:
 - CR0600 hides CR0601 in the same member.
 - CR0601 and CR0600 only know results of `IndexOf` and `LastIndexOf`, and loops that return an index
   or `-1`. Other sentinels are up to review.
+- CR0807 has no fix for a section whose variables, local functions or labels are used in another
+  section, because braces would hide them.
 - CR1100 exists because Roslynator's RCS1267 only covers `string.Concat`, not `+`.
 - The fix of CR1600 changes the type of the exception, so there is no Fix All. Check what catches or
   serializes it.

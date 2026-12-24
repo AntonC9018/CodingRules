@@ -96,6 +96,135 @@ public sealed class SwitchSectionBracesTests
     }
 
     [Fact]
+    public async Task IndentsContinuationLinesFromTheirStatement()
+    {
+        await FixesAll(
+            """
+            case 1: System.Console.WriteLine(
+                kind);
+                break;
+            case 2: System.Action write = () =>
+            {
+                System.Console.WriteLine();
+            };
+                break;
+            default: System.Console.WriteLine(kind
+                .ToString()
+                .Trim());
+                break;
+            """,
+            """
+            case 1:
+            {
+                System.Console.WriteLine(
+                    kind);
+                break;
+            }
+            case 2:
+            {
+                System.Action write = () =>
+                {
+                    System.Console.WriteLine();
+                };
+                break;
+            }
+            default:
+            {
+                System.Console.WriteLine(kind
+                    .ToString()
+                    .Trim());
+                break;
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task KeepsTabs()
+    {
+        var source = Tabs(
+            """
+            case 1: System.Console.WriteLine(1); System.Action write = () =>
+                {
+                    System.Console.WriteLine();
+                };
+                break;
+            case 2: System.Console.WriteLine(
+                        kind);
+                break;
+            default:
+                System.Console.WriteLine(
+                    kind);
+                break;
+            """);
+        var outcome = await SwitchSections()
+            .WithOption("indent_style", "tab")
+            .WithOption("indent_size", "4")
+            .WithOption("tab_width", "4")
+            .WithSource(source)
+            .Fix(SwitchSectionBracesAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        var expected = Tabs(
+            """
+            case 1:
+            {
+                System.Console.WriteLine(1);
+                System.Action write = () =>
+                    {
+                        System.Console.WriteLine();
+                    };
+                break;
+            }
+            case 2:
+            {
+                System.Console.WriteLine(
+                    kind);
+                break;
+            }
+            default:
+            {
+                System.Console.WriteLine(
+                    kind);
+                break;
+            }
+            """);
+        Assert.Equal(expected, outcome.Text);
+    }
+
+    [Fact]
+    public async Task RemovesASemicolonAfterACompleteBlock()
+    {
+        await FixesAll(
+            """
+            case 1: { System.Console.WriteLine(); break; };
+            case 2:
+            {
+                break;
+            } // After
+            ; // Last
+            default:
+                System.Console.WriteLine();;
+                break;
+            """,
+            """
+            case 1: { System.Console.WriteLine(); break; }
+            case 2:
+            {
+                break;
+            } // After
+              // Last
+            default:
+            {
+                System.Console.WriteLine();
+                ;
+                break;
+            }
+            """);
+    }
+
+    [Fact]
     public async Task MovesAPlainExitIntoTheExistingBlock()
     {
         await FixesAll(
@@ -229,6 +358,8 @@ public sealed class SwitchSectionBracesTests
     [InlineData("int.TryParse(\"1\", out var value); break;", "value = 2; break;")]
     [InlineData("break; void Local<T>() { }", "Local<int>(); break;")]
     [InlineData("next: break;", "goto next;")]
+    [InlineData("Local(); break; void Local() { }", "System.Console.WriteLine(nameof(Local)); break;")]
+    [InlineData("int value = 1; System.Console.WriteLine(value); break;", "break;\n#if OTHER\ncase 2: value = 2; break;\n#endif\n")]
     public async Task ReportsWithoutAFixWhenAnotherSectionUsesADeclaration(string declaration, string use)
     {
         var first = TestSpan.Create("case 1:");
@@ -241,6 +372,34 @@ public sealed class SwitchSectionBracesTests
             .ExpectNoFix(SwitchSectionBracesAnalyzer.Rule, first)
             .Fix(SwitchSectionBracesAnalyzer.Rule).On(second)
             .ExpectCompiles()
+            .RunAsync();
+    }
+
+    /// <summary>Outside the braces, the label would call the method of the class.</summary>
+    [Fact]
+    public async Task ReportsWithoutAFixWhenItsOwnLabelUsesALocalFunction()
+    {
+        var label = TestSpan.Create("case 1 when IsOn():");
+        await SwitchSections()
+            .WithSource(Switch($"{label} break; bool IsOn() => true;", "static bool IsOn() => false;"))
+            .ExpectDiagnostic(SwitchSectionBracesAnalyzer.Rule, label)
+            .ExpectNoFix(SwitchSectionBracesAnalyzer.Rule, label)
+            .RunAsync();
+    }
+
+    [Theory]
+    [InlineData("var item = new { Value = 1 };", "var other = new { Value = 2 }; System.Console.WriteLine(other.Value);")]
+    [InlineData("var item = (Value: 1, Count: 2);", "var other = (Value: 3, Count: 4); System.Console.WriteLine(other.Value);")]
+    [InlineData("foreach (var item in new[] { 1 }) System.Console.WriteLine(item);", "foreach (var item in new[] { 1 }) System.Console.WriteLine(item);")]
+    [InlineData("foreach (var item in new[] { 1 }) { System.Action write = () => System.Console.WriteLine(item); }", "goto case 1;")]
+    [InlineData("{ int count = kind; System.Action add = () => count++; add(); }", "goto case 1;")]
+    public async Task FixesSectionsThatOnlyShareMemberOrNestedNames(string first, string second)
+    {
+        await SwitchSections()
+            .WithSource(Switch($"case 1: {first} break; default: {second} break;"))
+            .Fix(SwitchSectionBracesAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
             .RunAsync();
     }
 
@@ -365,6 +524,32 @@ public sealed class SwitchSectionBracesTests
             .RunAsync();
     }
 
+    [Theory]
+    [InlineData("int this[int index, [{0}] int line = 0] => line;", "System.Console.WriteLine(new C()[1]);")]
+    [InlineData("C([{0}] int line = 0) {{ }} C(string text) : this() {{ }}", "")]
+    public async Task ReportsWithoutAFixWhenALineNumberWouldChange(string members, string statement)
+    {
+        var label = TestSpan.Create("default:");
+        var source = $$"""
+            class C
+            {
+                static void M(int kind)
+                {
+                    switch (kind)
+                    {
+                        {{label}} {{statement}} break;
+                    }
+                }
+                {{string.Format(members, "System.Runtime.CompilerServices.CallerLineNumber")}}
+            }
+            """;
+        await SwitchSections()
+            .WithSource(source)
+            .ExpectDiagnostic(SwitchSectionBracesAnalyzer.Rule, label)
+            .ExpectNoFix(SwitchSectionBracesAnalyzer.Rule, label)
+            .RunAsync();
+    }
+
     [Fact]
     public async Task FollowsTheConfiguredIndentation()
     {
@@ -413,6 +598,8 @@ public sealed class SwitchSectionBracesTests
             }
             """;
     }
+
+    private static string Tabs(string sections) => Switch(sections).Replace("    ", "\t");
 
     private static string Indent(string sections)
     {

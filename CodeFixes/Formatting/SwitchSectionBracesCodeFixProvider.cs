@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Formatting;
+using Microsoft.CodeAnalysis.Text;
 
 namespace CodingRules;
 
@@ -62,20 +63,31 @@ public sealed class SwitchSectionBracesCodeFixProvider : CodeFixProvider
         CancellationToken token)
     {
         var root = await document.GetSyntaxRootAsync(token).ConfigureAwait(false);
+        var text = await document.GetTextAsync(token).ConfigureAwait(false);
+        var options = await document.GetOptionsAsync(token).ConfigureAwait(false);
+        var tabSize = options.GetOption(FormattingOptions.TabSize, document.Project.Language);
         var changedRoot = root!.ReplaceNodes(sections, (original, section) =>
         {
-            var block = ToBlock(original.Statements, section.Statements).WithAdditionalAnnotations(Formatter.Annotation);
+            var lines = original.Statements.Zip(section.Statements, (before, statement) => OnOwnLine(statement, before, text, tabSize));
+            var block = ToBlock(section.Statements, lines).WithAdditionalAnnotations(Formatter.Annotation);
             return section.WithStatements(SyntaxFactory.SingletonList<StatementSyntax>(block));
         });
         var changed = document.WithSyntaxRoot(changedRoot);
         return await GeneratedSyntaxFormatter.FormatAsync(changed, document, token).ConfigureAwait(false);
     }
 
-    private static BlockSyntax ToBlock(SyntaxList<StatementSyntax> originals, SyntaxList<StatementSyntax> statements)
+    private static BlockSyntax ToBlock(SyntaxList<StatementSyntax> statements, IEnumerable<StatementSyntax> lines)
     {
         if (statements is [BlockSyntax block, var exit] && IsPlainExit(exit))
         {
             return MoveInto(block, exit);
+        }
+
+        if (statements is [BlockSyntax complete, EmptyStatementSyntax semicolon])
+        {
+            return complete.WithTrailingTrivia(complete.GetTrailingTrivia()
+                .AddRange(semicolon.GetLeadingTrivia())
+                .AddRange(semicolon.GetTrailingTrivia()));
         }
 
         var openBrace = SyntaxFactory.Token(
@@ -83,25 +95,54 @@ public sealed class SwitchSectionBracesCodeFixProvider : CodeFixProvider
             SyntaxKind.OpenBraceToken,
             trailing: SyntaxFactory.TriviaList(SyntaxFactory.ElasticCarriageReturnLineFeed));
         var closeBrace = SyntaxFactory.Token(SyntaxKind.CloseBraceToken);
-        var lines = originals.Zip(statements, OnOwnLine);
         return SyntaxFactory.Block(openBrace, SyntaxFactory.List(lines), closeBrace);
     }
 
     /// <summary>
     /// The formatter moves the continuation lines of a statement as far as its first line, so
-    /// a statement that shared its line has to start at its old column.
+    /// a statement that shared its line needs the indentation that those lines relate to.
     /// </summary>
-    private static StatementSyntax OnOwnLine(StatementSyntax original, StatementSyntax statement)
+    private static StatementSyntax OnOwnLine(StatementSyntax statement, StatementSyntax original, SourceText text, int tabSize)
     {
         if (!statement.HasLeadingTrivia)
         {
-            var position = original.GetLocation().GetLineSpan().StartLinePosition;
-            var indentation = new string(' ', position.Character);
+            var indentation = ContinuationBase(original, text, tabSize);
             statement = statement.WithLeadingTrivia(SyntaxFactory.Whitespace(indentation));
         }
 
         return GeneratedSyntaxFormatter.WithLineEnd(statement);
     }
+
+    /// <summary>
+    /// Continuation lines are either aligned with the statement itself or indented from the
+    /// start of the line that it's on.
+    /// </summary>
+    private static string ContinuationBase(StatementSyntax statement, SourceText text, int tabSize)
+    {
+        var before = TextBefore(statement.GetFirstToken(), text);
+        var aligned = string.Concat(before.Select(character => character == '\t' ? '\t' : ' '));
+        var column = Width(aligned, tabSize);
+        var isAligned = statement.DescendantTokens()
+            .Skip(1)
+            .Select(token => TextBefore(token, text))
+            .Where(string.IsNullOrWhiteSpace)
+            .All(indentation => Width(indentation, tabSize) >= column);
+        if (isAligned)
+        {
+            return aligned;
+        }
+
+        return string.Concat(before.TakeWhile(char.IsWhiteSpace));
+    }
+
+    private static string TextBefore(SyntaxToken token, SourceText text)
+    {
+        var line = text.Lines.GetLineFromPosition(token.SpanStart);
+        return text.ToString(TextSpan.FromBounds(line.Start, token.SpanStart));
+    }
+
+    private static int Width(string indentation, int tabSize) =>
+        indentation.Aggregate(0, (column, character) => character == '\t' ? column + tabSize - column % tabSize : column + 1);
 
     // Exits that name and evaluate nothing mean the same inside the block as after it.
     private static bool IsPlainExit(StatementSyntax statement) =>

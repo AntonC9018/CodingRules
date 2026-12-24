@@ -19,51 +19,83 @@ internal static class SwitchSectionScope
             return false;
         }
 
-        if (CallerInformation.AffectedDefaults(section, section, model))
+        if (NamedArgumentObservers.Affected(section, model, token))
         {
             return false;
         }
 
-        if (DeclaresNamesForOtherSections(section, model, token))
-        {
-            return false;
-        }
-
-        return !MayReuseCapturedVariables(section, model);
-    }
-
-    private static bool DeclaresNamesForOtherSections(SwitchSectionSyntax section, SemanticModel model, CancellationToken token)
-    {
-        var declared = section.Statements
-            .SelectMany(statement => statement.DescendantNodesAndSelf())
-            .Select(node => model.GetDeclaredSymbol(node, token))
-            .OfType<ISymbol>()
-            .ToImmutableHashSet(SymbolEqualityComparer.Default);
+        var declared = DeclaredInSharedScope(section, model);
         if (declared.IsEmpty)
         {
-            return false;
+            return true;
         }
 
+        var hiddenTokens = NotCompiledTokens(section.Parent!).ToArray();
+        return !AreUsedOutside(section, declared, hiddenTokens, model, token)
+            && !MayReuseCapturedVariables(section, declared, hiddenTokens, model);
+    }
+
+    /// <summary>
+    /// The variables, local functions and labels that braces would take away from the other
+    /// sections. The label sees them too, but no name from a nested block.
+    /// </summary>
+    private static ImmutableHashSet<ISymbol> DeclaredInSharedScope(SwitchSectionSyntax section, SemanticModel model)
+    {
+        var position = section.SpanStart;
+        return model.LookupSymbols(position)
+            .Concat(model.LookupLabels(position))
+            .Where(symbol => symbol.DeclaringSyntaxReferences.Any(IsInStatements))
+            .ToImmutableHashSet(SymbolEqualityComparer.Default);
+
+        bool IsInStatements(SyntaxReference reference) =>
+            reference.SyntaxTree == section.SyntaxTree
+            && reference.Span.Start >= section.Statements.First().SpanStart
+            && reference.Span.End <= section.Statements.Last().Span.End;
+    }
+
+    /// <summary>The code of the switch that a conditional directive leaves out of this build.</summary>
+    private static IEnumerable<SyntaxToken> NotCompiledTokens(SyntaxNode switchStatement) =>
+        switchStatement.DescendantTrivia()
+            .Where(trivia => trivia.IsKind(SyntaxKind.DisabledTextTrivia))
+            .SelectMany(trivia => SyntaxFactory.ParseTokens(trivia.ToString()));
+
+    private static bool AreUsedOutside(
+        SwitchSectionSyntax section,
+        ImmutableHashSet<ISymbol> declared,
+        IReadOnlyCollection<SyntaxToken> hiddenTokens,
+        SemanticModel model,
+        CancellationToken token)
+    {
         var names = declared.Select(symbol => symbol.Name).ToImmutableHashSet();
+        if (hiddenTokens.Any(hidden => names.Contains(hidden.ValueText)))
+        {
+            return true;
+        }
+
+        // The labels of the section itself stay outside its braces.
         return section.Parent!
-            .DescendantNodes(node => node != section)
+            .DescendantNodes(node => node.Parent != section || node is not StatementSyntax)
             .OfType<SimpleNameSyntax>()
             .Where(name => names.Contains(name.Identifier.ValueText))
-            .Select(name => model.GetSymbolInfo(name, token).Symbol?.OriginalDefinition)
-            .OfType<ISymbol>()
-            .Any(declared.Contains);
+            .Select(name => model.GetSymbolInfo(name, token))
+            .SelectMany(info => info.CandidateSymbols.Add(info.Symbol!))
+            .Any(symbol => symbol is not null && declared.Contains(symbol.OriginalDefinition));
     }
 
     /// <summary>
     /// A <c>goto case</c> can run a section again. A lambda then sees the same variable as
     /// before when the switch owns it, but a new one when the section does.
     /// </summary>
-    private static bool MayReuseCapturedVariables(SwitchSectionSyntax section, SemanticModel model)
+    private static bool MayReuseCapturedVariables(
+        SwitchSectionSyntax section,
+        ImmutableHashSet<ISymbol> declared,
+        IReadOnlyCollection<SyntaxToken> hiddenTokens,
+        SemanticModel model)
     {
         var jumpsToSections = section.Parent!
             .DescendantNodes()
             .Any(node => node.IsKind(SyntaxKind.GotoCaseStatement) || node.IsKind(SyntaxKind.GotoDefaultStatement));
-        if (!jumpsToSections)
+        if (!jumpsToSections && !hiddenTokens.Any(hidden => hidden.IsKind(SyntaxKind.GotoKeyword)))
         {
             return false;
         }
@@ -74,6 +106,6 @@ internal static class SwitchSectionScope
             return true;
         }
 
-        return flow.VariablesDeclared.Any(variable => flow.Captured.Contains(variable));
+        return flow.Captured.Any(declared.Contains);
     }
 }

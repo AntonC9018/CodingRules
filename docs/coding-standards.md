@@ -2,7 +2,7 @@
 
 They apply to all hand-written C#: production code, tests and generators. Also follow the
 [agent guidance](agent-coding-rules.md) on duplication, parameter groups, builders, messages,
-formulas and extracted conditions.
+formulas, extracted conditions and comments.
 
 ## API design
 

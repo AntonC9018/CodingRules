@@ -344,7 +344,7 @@ dotnet_diagnostic.RCS1123.severity = none
 dotnet_diagnostic.RCS1124.severity = none
 # Add braces to every branch of an if-else.
 dotnet_diagnostic.RCS1126.severity = none
-# Use ?? instead of an 'if' or conditional that checks for null.
+# Use ?? instead of GetValueOrDefault or an 'if' that replaces a null just assigned.
 dotnet_diagnostic.RCS1128.severity = none
 # Remove a field initializer that only sets the default value.
 dotnet_diagnostic.RCS1129.severity = none
@@ -454,7 +454,7 @@ dotnet_diagnostic.RCS1194.severity = none
 dotnet_diagnostic.RCS1195.severity = none
 # Call extension method as instance method.
 dotnet_diagnostic.RCS1196.severity = none
-# Pass the parts to StringBuilder separately instead of building a string first.
+# Use the direct StringBuilder call: AppendFormat(...), not Append(string.Format(...)).
 dotnet_diagnostic.RCS1197.severity = none
 # Avoid unnecessary boxing of value type.
 dotnet_diagnostic.RCS1198.severity = none
@@ -490,7 +490,7 @@ dotnet_diagnostic.RCS1211.severity = none
 dotnet_diagnostic.RCS1212.severity = none
 # Remove unused member declaration.
 dotnet_diagnostic.RCS1213.severity = none
-# Remove $ from a string that has no interpolations.
+# Remove $ from a string that doesn't need interpolation.
 dotnet_diagnostic.RCS1214.severity = none
 # Expression is always equal to true/false.
 dotnet_diagnostic.RCS1215.severity = none
@@ -504,7 +504,7 @@ dotnet_diagnostic.RCS1218.severity = none
 dotnet_diagnostic.RCS1220.severity = none
 # Use x is T y instead of 'as' followed by a null check.
 dotnet_diagnostic.RCS1221.severity = none
-# Merge adjacent preprocessor directives, such as #pragma warning.
+# Merge adjacent #pragma warning directives.
 dotnet_diagnostic.RCS1222.severity = none
 # Mark publicly visible type with DebuggerDisplay attribute.
 dotnet_diagnostic.RCS1223.severity = none
@@ -522,9 +522,9 @@ dotnet_diagnostic.RCS1228.severity = none
 dotnet_diagnostic.RCS1229.severity = none
 # Use foreach instead of calling MoveNext on an enumerator.
 dotnet_diagnostic.RCS1230.severity = none
-# Pass a large readonly struct by read-only reference ('in').
+# Pass a readonly struct by read-only reference ('in').
 dotnet_diagnostic.RCS1231.severity = none
-# Put documentation elements in the order of the parameters.
+# Put param and typeparam elements in the order of the declaration.
 dotnet_diagnostic.RCS1232.severity = none
 # Use && and || instead of & and | on booleans.
 dotnet_diagnostic.RCS1233.severity = none
@@ -572,7 +572,7 @@ dotnet_diagnostic.RCS1253.severity = none
 dotnet_diagnostic.RCS1254.severity = none
 # Use ArgumentNullException.ThrowIfNull for argument checks.
 dotnet_diagnostic.RCS1255.severity = none
-# Null check on an argument that is nullable or optional.
+# Don't throw ArgumentNullException for a parameter that is nullable or defaults to null.
 dotnet_diagnostic.RCS1256.severity = none
 # Use the enum member's name instead of casting a number.
 dotnet_diagnostic.RCS1257.severity = none
@@ -616,7 +616,7 @@ dotnet_diagnostic.RCS9006.severity = none
 dotnet_diagnostic.RCS9007.severity = none
 # For Roslyn code: call Last() on a syntax list instead of using [].
 dotnet_diagnostic.RCS9008.severity = none
-# For Roslyn code: unknown language name in an export attribute.
+# For Roslyn code: unknown language name in an analyzer, code fix or refactoring attribute.
 dotnet_diagnostic.RCS9009.severity = none
 # For Roslyn code: name the refactoring provider in its export attribute.
 dotnet_diagnostic.RCS9010.severity = none

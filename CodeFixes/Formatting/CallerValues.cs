@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,33 +7,13 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace CodingRules;
 
-internal static class CallerValues
+internal sealed class CallerValues
 {
-    public static async Task<Document> ApplyIfPreservedAsync(
-        Document original,
-        Document candidate,
-        CancellationToken token)
-    {
-        // Start from source text so validation observes compiler values for the
-        // final saved layout, including indentation introduced by the formatter.
-        var text = await candidate.GetTextAsync(token).ConfigureAwait(false);
-        var saved = original.WithText(text);
-        var before = await CollectAsync(original, token).ConfigureAwait(false);
-        var after = await CollectAsync(saved, token).ConfigureAwait(false);
-        if (before is null || after is null)
-        {
-            return original;
-        }
+    private readonly ImmutableArray<CallerArgumentValue> values;
 
-        if (!before.SequenceEqual(after))
-        {
-            return original;
-        }
+    private CallerValues(ImmutableArray<CallerArgumentValue> values) => this.values = values;
 
-        return saved;
-    }
-
-    private static async Task<List<CallerArgumentValue>?> CollectAsync(Document document, CancellationToken token)
+    public static async Task<CallerValues?> CaptureAsync(Document document, CancellationToken token)
     {
         var model = await document.GetSemanticModelAsync(token).ConfigureAwait(false);
         var root = await document.GetSyntaxRootAsync(token).ConfigureAwait(false);
@@ -60,7 +40,51 @@ internal static class CallerValues
             return null;
         }
 
-        return collector.Values;
+        return new CallerValues(collector.Values.ToImmutable());
+    }
+
+    public static async Task<Document> ApplyIfPreservedAsync(
+        Document original,
+        Document candidate,
+        CallerValues? baseline,
+        CancellationToken token)
+    {
+        var before = baseline ?? await CaptureAsync(original, token).ConfigureAwait(false);
+        if (before is null)
+        {
+            return original;
+        }
+
+        return await before.KeepIfPreservedAsync(original: original, candidate: candidate, token)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<Document> KeepIfPreservedAsync(
+        Document original,
+        Document candidate,
+        CancellationToken token)
+    {
+        if (values.IsEmpty)
+        {
+            return candidate;
+        }
+
+        // Start from source text so validation observes compiler values for the
+        // final saved layout, including indentation introduced by the formatter.
+        var text = await candidate.GetTextAsync(token).ConfigureAwait(false);
+        var saved = original.WithText(text);
+        var after = await CaptureAsync(saved, token).ConfigureAwait(false);
+        if (after is null)
+        {
+            return original;
+        }
+
+        if (!values.SequenceEqual(after.values))
+        {
+            return original;
+        }
+
+        return saved;
     }
 
     private static bool HasCallerInfoAttribute(IParameterSymbol parameter)
@@ -95,7 +119,8 @@ internal static class CallerValues
 
     private sealed class CallerValueCollector : OperationWalker
     {
-        public List<CallerArgumentValue> Values { get; } = new();
+        public ImmutableArray<CallerArgumentValue>.Builder Values { get; } =
+            ImmutableArray.CreateBuilder<CallerArgumentValue>();
         public bool UnknownValue { get; private set; }
 
         public override void VisitArgument(IArgumentOperation operation)

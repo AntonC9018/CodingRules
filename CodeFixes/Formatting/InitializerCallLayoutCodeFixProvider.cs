@@ -19,12 +19,18 @@ public sealed class InitializerCallLayoutCodeFixProvider : CodeFixProvider
     // safe changes whose combined formatting has never been checked.
     public override FixAllProvider GetFixAllProvider() => FixAllProvider.Create(async (context, document, diagnostics) =>
     {
+        var baseline = await CallerValues.CaptureAsync(document, context.CancellationToken).ConfigureAwait(false);
+        if (baseline is null)
+        {
+            return document;
+        }
+
         foreach (var diagnostic in diagnostics.OrderByDescending(item => item.Location.SourceSpan.Start))
         {
             var root = await document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false);
             var node = root?.FindToken(diagnostic.Location.SourceSpan.Start).Parent;
             if (node is InitializerExpressionSyntax or ArgumentListSyntax)
-                document = await ApplyAsync(document, node, context.CancellationToken).ConfigureAwait(false);
+                document = await ApplyAsync(document, node, baseline, context.CancellationToken).ConfigureAwait(false);
         }
         return document;
     });
@@ -34,13 +40,18 @@ public sealed class InitializerCallLayoutCodeFixProvider : CodeFixProvider
         var root = await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false);
         var node = root?.FindToken(context.Span.Start).Parent;
         if (node is not (InitializerExpressionSyntax or ArgumentListSyntax)) return;
-        var changed = await ApplyAsync(context.Document, node, context.CancellationToken).ConfigureAwait(false);
+        var changed = await ApplyAsync(context.Document, node, baseline: null, context.CancellationToken)
+            .ConfigureAwait(false);
         if (ReferenceEquals(changed, context.Document)) return;
         context.RegisterCodeFix(CodeAction.Create("Apply initializer call layout",
             _ => Task.FromResult(changed), nameof(InitializerCallLayoutCodeFixProvider)), context.Diagnostics);
     }
 
-    private static async Task<Document> ApplyAsync(Document document, SyntaxNode node, CancellationToken token)
+    private static async Task<Document> ApplyAsync(
+        Document document,
+        SyntaxNode node,
+        CallerValues? baseline,
+        CancellationToken token)
     {
         var text = await document.GetTextAsync(token).ConfigureAwait(false);
         var newline = await GeneratedSyntaxFormatter.NewLineAsync(document, token).ConfigureAwait(false);
@@ -50,6 +61,7 @@ public sealed class InitializerCallLayoutCodeFixProvider : CodeFixProvider
         var length = node.Span.Length + changes.Sum(change => (change.NewText?.Length ?? 0) - change.Span.Length);
         changed = await GeneratedSyntaxFormatter.FormatSpanAsync(changed, new TextSpan(node.SpanStart, length), document, token)
             .ConfigureAwait(false);
-        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: changed, token).ConfigureAwait(false);
+        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: changed, baseline, token)
+            .ConfigureAwait(false);
     }
 }

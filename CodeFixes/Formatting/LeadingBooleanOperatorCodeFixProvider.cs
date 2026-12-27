@@ -19,10 +19,16 @@ public sealed class LeadingBooleanOperatorCodeFixProvider : CodeFixProvider
     // documents directly so safe diagnostics are still fixed when another is withheld.
     public override FixAllProvider GetFixAllProvider() => FixAllProvider.Create(async (context, document, diagnostics) =>
     {
+        var baseline = await CallerValues.CaptureAsync(document, context.CancellationToken).ConfigureAwait(false);
+        if (baseline is null)
+        {
+            return document;
+        }
+
         foreach (var diagnostic in diagnostics.OrderByDescending(item => item.Location.SourceSpan.Start))
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            document = await ApplyAsync(document, diagnostic.Location.SourceSpan.Start, context.CancellationToken)
+            document = await ApplyAsync(document, diagnostic.Location.SourceSpan.Start, baseline, context.CancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -36,7 +42,7 @@ public sealed class LeadingBooleanOperatorCodeFixProvider : CodeFixProvider
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
-        var changed = await ApplyAsync(context.Document, context.Span.Start, context.CancellationToken)
+        var changed = await ApplyAsync(context.Document, context.Span.Start, baseline: null, context.CancellationToken)
             .ConfigureAwait(false);
         if (ReferenceEquals(changed, context.Document))
         {
@@ -49,7 +55,11 @@ public sealed class LeadingBooleanOperatorCodeFixProvider : CodeFixProvider
             DiagnosticIds.LeadingBooleanOperator), context.Diagnostics);
     }
 
-    private static async Task<Document> ApplyAsync(Document document, int position, CancellationToken token)
+    private static async Task<Document> ApplyAsync(
+        Document document,
+        int position,
+        CallerValues? baseline,
+        CancellationToken token)
     {
         var root = await document.GetSyntaxRootAsync(token).ConfigureAwait(false);
         var binary = root?.FindToken(position).Parent as BinaryExpressionSyntax;
@@ -65,7 +75,7 @@ public sealed class LeadingBooleanOperatorCodeFixProvider : CodeFixProvider
         }
 
         var changed = document.WithText(text.WithChanges(change));
-        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: changed, token)
+        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: changed, baseline, token)
             .ConfigureAwait(false);
     }
 }

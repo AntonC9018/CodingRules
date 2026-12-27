@@ -22,10 +22,16 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
     // Process each document directly so that safe diagnostics are still fixed.
     public override FixAllProvider GetFixAllProvider() => FixAllProvider.Create(async (context, document, diagnostics) =>
     {
+        var baseline = await CallerValues.CaptureAsync(document, context.CancellationToken).ConfigureAwait(false);
+        if (baseline is null)
+        {
+            return document;
+        }
+
         foreach (var diagnostic in diagnostics.OrderByDescending(item => item.Location.SourceSpan.Start))
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            document = await ChangeAsync(document, diagnostic.Location.SourceSpan.Start, context.CancellationToken)
+            document = await ChangeAsync(document, diagnostic.Location.SourceSpan.Start, baseline, context.CancellationToken)
                 .ConfigureAwait(false);
         }
         return document;
@@ -33,14 +39,19 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
-        var changed = await ChangeAsync(context.Document, context.Span.Start, context.CancellationToken).ConfigureAwait(false);
+        var changed = await ChangeAsync(context.Document, context.Span.Start, baseline: null, context.CancellationToken)
+            .ConfigureAwait(false);
         if (ReferenceEquals(changed, context.Document)) return;
         context.RegisterCodeFix(CodeAction.Create("Use block body",
             _ => Task.FromResult(changed),
             "RCS1016.UseBlockBody"), context.Diagnostics);
     }
 
-    private static async Task<Document> ChangeAsync(Document document, int position, CancellationToken cancellationToken)
+    private static async Task<Document> ChangeAsync(
+        Document document,
+        int position,
+        CallerValues? baseline,
+        CancellationToken cancellationToken)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
         if (root is null) return document;
@@ -78,7 +89,7 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
         var changedRoot = root.ReplaceNode(declaration, replacement.WithAdditionalAnnotations(Formatter.Annotation));
         var formatted = await GeneratedSyntaxFormatter.FormatAsync(document.WithSyntaxRoot(changedRoot), document, cancellationToken)
             .ConfigureAwait(false);
-        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: formatted, cancellationToken)
+        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: formatted, baseline, cancellationToken)
             .ConfigureAwait(false);
     }
 

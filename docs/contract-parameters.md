@@ -2,7 +2,8 @@
 
 An interface method, virtual or abstract method, delegate, or constructor of an abstract class may
 have up to three parameters, plus a trailing `CancellationToken`. Others implement or call such a
-contract, so every added parameter changes all of them.
+contract, so every added parameter changes all of them. Ordinary non-virtual methods and
+constructors of concrete types aren't reported.
 
 Put values that belong together into one type, and use it in every layer that passes them on.
 There is no fix, because only you know which values belong together.

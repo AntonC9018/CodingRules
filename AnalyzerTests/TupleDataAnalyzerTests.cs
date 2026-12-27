@@ -75,7 +75,7 @@ public sealed class TupleDataAnalyzerTests : AnalyzerPolicyTests<TupleDataAnalyz
     }
 
     [Fact]
-    public async Task DoesNotBroadenToUncataloguedWrappersOrUnsettledLocalData()
+    public async Task DoesNotReportLocalTuplesOrUncataloguedWrappers()
     {
         await Analyzers.For<TupleDataAnalyzer>()
             .WithSource("""

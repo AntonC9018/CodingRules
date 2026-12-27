@@ -40,6 +40,7 @@ public sealed class ContractParameterAnalyzerTests : AnalyzerPolicyTests<Contrac
     [InlineData("record C(int A, int B, int Cc, int D);", 0)]
     [InlineData("record struct C(int A, int B, int Cc, int D);", 0)]
     [InlineData("class C { public virtual void M(int a, int b, int c) { } }", 0)]
+    [InlineData("class C { public void M(int a, int b, int c, int d) { } }", 0)]
     [InlineData("class C { public virtual void M(int a, int b, int c, int d, int e) { } }", 1)]
     [InlineData("abstract class C { protected abstract void M(int a, int b, int c, int d); }", 1)]
     [InlineData("delegate void C<T>(T a, T b, T c, T d);", 1)]

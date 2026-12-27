@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -45,6 +46,7 @@ public sealed class UninformativeParameterNameTests
             public static int Decode(int utf8, int offset) => utf8 + offset;
             public static int Join(int path1, int root, int path2 = 0) => path1 + root + path2;
             public static float Add(this float val1, float val2, float factor) => val1 + val2 + factor;
+            public static float Mix(int firstStep, int lastStep, float a, float b) => a + b;
             public static float Blend(float a, float b, int firstStep, int lastStep) => a + b;
         }
         """;
@@ -63,6 +65,8 @@ public sealed class UninformativeParameterNameTests
     [InlineData("1f.Add(2f, factor: 3f)")]
     [InlineData("operation(1f, 2f)")]
     [InlineData("function(1, 2)")]
+    [InlineData("string.Concat(\"a\", \"b\")")]
+    [InlineData("System.Nullable.Compare<int>(1, 2)")]
     [InlineData("new Vector(1f, 2f, 3f)")]
     [InlineData("new Vector(1f, 2f, 3f, 4f)")]
     [InlineData("new Color(1f, 2f, 3f, 4f)")]
@@ -93,6 +97,21 @@ public sealed class UninformativeParameterNameTests
         {
             var text = await FixedText(project, Consumer(target + arguments), arguments);
             Assert.Contains(target + named, text);
+        }
+    }
+
+    // Before C# 7.2 a positional argument can't follow a named one.
+    [Fact]
+    public async Task OldLanguageAlsoNamesUninformativeParametersAfterReportedOnes()
+    {
+        const string arguments = "(1, 2, 3f, 4f)";
+        foreach (var project in await ConsumerProjects())
+        {
+            var oldLanguage = project
+                .WithLanguageVersion(LanguageVersion.CSharp7_1)
+                .WithNullable(NullableContextOptions.Disable);
+            var text = await FixedText(oldLanguage, Consumer("Api.Mix" + arguments), arguments);
+            Assert.Contains("Api.Mix(firstStep: 1, lastStep: 2, a: 3f, b: 4f)", text);
         }
     }
 

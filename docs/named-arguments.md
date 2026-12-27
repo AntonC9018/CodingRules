@@ -15,7 +15,8 @@ for a type are all one of these:
   in a name such as `utf8` is part of its meaning when no other parameter has that stem.
 
 A single informative name is enough to report them all, as in
-`Scale(float x, float y, float factor)`.
+`Scale(float x, float y, float factor)`. So are two kinds or stems together, as in
+`Length(x1, y1, x2, y2)`.
 
 A project that you reference counts as another assembly. In the same project, `x` and `y` are still
 reported: rename the parameters or allow positional arguments.

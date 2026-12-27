@@ -52,14 +52,15 @@ internal sealed class NamedArgumentPlan
     public SyntaxNode Rewrite() => Site.Owner.ReplaceNodes(Indices.Select(index => Site.Arguments[index]), (old, _) =>
         NamedArgumentSite.Name(old, Site.BoundArguments[Site.Arguments.IndexOf(old)].Parameter!.Name));
 
-    // An author of this assembly can rename the parameters, so only other assemblies are exempt.
+    // The caller can rename a parameter or annotate a method only in this assembly, so only
+    // other assemblies are exempt.
     // Compare assemblies, not source locations: a project reference has locations in the IDE,
     // where it is a compilation, but none on the command line, where it is metadata.
     private static bool HasUninformativeNames(NamedArgumentSite site, Compilation compilation, ImmutableArray<int> unnamed)
     {
         if (SymbolEqualityComparer.Default.Equals(site.Method.ContainingAssembly, compilation.Assembly)) return false;
-        var reportedNames = unnamed.Select(index => site.BoundArguments[index].Parameter!.Name).Distinct().ToArray();
-        var allNames = (site.Method.ReducedFrom ?? site.Method).Parameters.Select(parameter => parameter.Name).ToArray();
+        var reportedNames = unnamed.Select(index => site.BoundArguments[index].Parameter!.Name).ToArray();
+        var allNames = site.Method.Parameters.Select(parameter => parameter.Name).ToArray();
         return UninformativeParameterNames.Cover(reported: reportedNames, allOfMethod: allNames);
     }
 

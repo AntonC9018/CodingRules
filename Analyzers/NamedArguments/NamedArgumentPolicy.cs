@@ -17,13 +17,11 @@ internal sealed class NamedArgumentPolicy
     private readonly Compilation compilation;
     private readonly INamedTypeSymbol? marker;
     private readonly string assemblyRegistrations;
-    private readonly ImmutableHashSet<IMethodSymbol> builtins;
     private readonly ConcurrentDictionary<string, ImmutableHashSet<IMethodSymbol>> registrations = new(StringComparer.Ordinal);
 
     private NamedArgumentPolicy(Compilation compilation)
     {
         this.compilation = compilation;
-        builtins = PositionalFrameworkMethods.Collect(compilation);
         marker = PolicyAttributeIdentity.Resolve(compilation, "CodingRules.AllowPositionalArgumentsAttribute");
         assemblyRegistrations = AssemblyRegistrations(compilation);
     }
@@ -34,7 +32,7 @@ internal sealed class NamedArgumentPolicy
     {
         token.ThrowIfCancellationRequested();
         var declaration = Declaration(method);
-        if (builtins.Contains(declaration) || EqualityName(declaration) || Annotated(declaration))
+        if (StringReplace(declaration) || EqualityName(declaration) || Annotated(declaration))
         {
             return true;
         }
@@ -91,6 +89,9 @@ internal sealed class NamedArgumentPolicy
         var original = (method.ReducedFrom ?? method).OriginalDefinition;
         return original.PartialDefinitionPart ?? original;
     }
+
+    private static bool StringReplace(IMethodSymbol method) =>
+        method is { Name: "Replace", IsStatic: false, ContainingType.SpecialType: SpecialType.System_String };
 
     private static bool EqualityName(IMethodSymbol method) => method.ReturnType.SpecialType == SpecialType.System_Boolean
         && method.Name.StartsWith("Equals", StringComparison.Ordinal)

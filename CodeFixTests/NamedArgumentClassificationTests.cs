@@ -123,8 +123,6 @@ public sealed class NamedArgumentClassificationTests
     [InlineData("\"a\".Replace(\"a\",\"b\",System.StringComparison.Ordinal)")]
     [InlineData("\"a\".Replace(\"a\",\"b\",true,System.Globalization.CultureInfo.InvariantCulture)")]
     [InlineData("System.IO.Path.Combine(\"a\",\"b\",\"c\",\"d\")")]
-    [InlineData("string.Concat(\"a\",\"b\")")]
-    [InlineData("System.Nullable.Compare<int>(1,2)")]
     public async Task ExactFrameworkExceptions(string call)
     {
         await Analyzers.For<NamedArgumentAnalyzer>(Projects.WithAttributes)

@@ -80,6 +80,16 @@ public sealed partial class FormattingReuseTests
         }
     }
 
+    [Fact]
+    public void EveryBundledRuleIsExplained()
+    {
+        var lines = GlobalConfig.Split('\n');
+        var unexplained = lines
+            .Where((line, index) => line.StartsWith("dotnet_diagnostic.", StringComparison.Ordinal)
+                && !lines[index - 1].StartsWith("# ", StringComparison.Ordinal));
+        Assert.Empty(unexplained);
+    }
+
     [Theory]
     [InlineData("&&")]
     [InlineData("||")]

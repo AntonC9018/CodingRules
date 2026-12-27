@@ -51,7 +51,7 @@ public sealed class NamedArgumentReferenceTests
     [Fact]
     public async Task MetadataConstructorRegistrationRoundtripsInNativeConfig()
     {
-        var producer = Projects.WithAttributes.CompileReference("ExternalProducer", "public class P { public P(int x,int y) {} }");
+        var producer = Projects.WithAttributes.CompileReference("ExternalProducer", "public class P { public P(int first,int second) {} }");
         var consumerProject = Projects.WithAttributes.WithReference(producer);
         var arguments = TestSpan.Create("(1,2)");
         var outcome = await Analyzers.For<NamedArgumentAnalyzer>(consumerProject)
@@ -83,7 +83,7 @@ public sealed class NamedArgumentReferenceTests
     [Fact]
     public async Task SameSimpleNameDifferentIdentityCannotGrantRegistration()
     {
-        var first = CompileSigned("A", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")] public class P { public static int M(int x,int y) => x; }");
+        var first = CompileSigned("A", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")] public class P { public static int M(int first,int second) => first; }");
         var second = CompileSigned("B", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")] public class Q {}");
         var project = Projects.WithAttributes.WithReference(first).WithReference(second);
         var arguments = TestSpan.Create("(1,2)");

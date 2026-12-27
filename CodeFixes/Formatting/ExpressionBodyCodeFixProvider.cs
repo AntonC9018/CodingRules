@@ -76,7 +76,9 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
         };
         if (replacement is null) return document;
         var changedRoot = root.ReplaceNode(declaration, replacement.WithAdditionalAnnotations(Formatter.Annotation));
-        return await GeneratedSyntaxFormatter.FormatAsync(document.WithSyntaxRoot(changedRoot), document, cancellationToken)
+        var formatted = await GeneratedSyntaxFormatter.FormatAsync(document.WithSyntaxRoot(changedRoot), document, cancellationToken)
+            .ConfigureAwait(false);
+        return await CallerValues.ApplyIfPreservedAsync(original: document, candidate: formatted, cancellationToken)
             .ConfigureAwait(false);
     }
 

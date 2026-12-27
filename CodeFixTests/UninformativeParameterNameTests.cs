@@ -43,6 +43,8 @@ public sealed class UninformativeParameterNameTests
             public static float Length(float x1, float y1, float x2, float y2) => x1 + y1 + x2 + y2;
             public static float Weigh(float x, float val1, float val2) => x + val1 + val2;
             public static int Decode(int utf8, int offset) => utf8 + offset;
+            public static int Join(int path1, int root, int path2 = 0) => path1 + root + path2;
+            public static float Add(this float val1, float val2, float factor) => val1 + val2 + factor;
             public static float Blend(float a, float b, int firstStep, int lastStep) => a + b;
         }
         """;
@@ -57,7 +59,10 @@ public sealed class UninformativeParameterNameTests
     [InlineData("1f.Distance(1, 2)")]
     [InlineData("Api.SinCos(1f, out var sin, out var cos)")]
     [InlineData("Api.Scale(1f, 2f, factor: 3f)")]
+    [InlineData("Api.Join(1, root: 2)")]
+    [InlineData("1f.Add(2f, factor: 3f)")]
     [InlineData("operation(1f, 2f)")]
+    [InlineData("function(1, 2)")]
     [InlineData("new Vector(1f, 2f, 3f)")]
     [InlineData("new Vector(1f, 2f, 3f, 4f)")]
     [InlineData("new Color(1f, 2f, 3f, 4f)")]
@@ -131,7 +136,7 @@ public sealed class UninformativeParameterNameTests
 
         class C
         {
-            static void F(Vector vector, Operation operation)
+            static void F(Vector vector, Operation operation, System.Func<int, int, int> function)
             {
                 {{call}};
             }

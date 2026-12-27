@@ -11,7 +11,8 @@ for a type are all one of these:
 
 - single letters, as in `math.dot(x, y)`, `Mathf.Max(a, b)`, `math.sincos(x, out s, out c)` and
   `new float3(x, y, z)`;
-- one stem with numbers, as in `Math.Max(val1, val2)` and `Path.Combine(path1, path2)`.
+- one stem with numbers, as in `Math.Max(val1, val2)` and `Path.Combine(path1, path2)`. The number
+  in a name such as `utf8` is part of its meaning when no other parameter has that stem.
 
 A single informative name is enough to report them all, as in
 `Scale(float x, float y, float factor)`.

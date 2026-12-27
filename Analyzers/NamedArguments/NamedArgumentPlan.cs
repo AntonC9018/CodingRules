@@ -33,7 +33,7 @@ internal sealed class NamedArgumentPlan
             var unnamed = Enumerable.Range(start: 0, count: site.Arguments.Length)
                 .Where(index => !NamedArgumentSite.Named(site.Arguments[index]) && NamedArgumentTypes.Instance.Equals(site.BoundArguments[index].Parameter!.Type, group.Key))
                 .ToImmutableArray();
-            if (HasUninformativeNames(site, model.Compilation, unnamed, group)) continue;
+            if (HasUninformativeNames(site, model.Compilation, unnamed)) continue;
             indices.AddRange(unnamed);
         }
         if (indices.Count == 0) return null;
@@ -55,12 +55,12 @@ internal sealed class NamedArgumentPlan
     // An author of this assembly can rename the parameters, so only other assemblies are exempt.
     // Compare assemblies, not source locations: a project reference has locations in the IDE,
     // where it is a compilation, but none on the command line, where it is metadata.
-    private static bool HasUninformativeNames(NamedArgumentSite site, Compilation compilation, ImmutableArray<int> unnamed, IEnumerable<IParameterSymbol> sameType)
+    private static bool HasUninformativeNames(NamedArgumentSite site, Compilation compilation, ImmutableArray<int> unnamed)
     {
         if (SymbolEqualityComparer.Default.Equals(site.Method.ContainingAssembly, compilation.Assembly)) return false;
         var reportedNames = unnamed.Select(index => site.BoundArguments[index].Parameter!.Name).Distinct().ToArray();
-        var sameTypeNames = sameType.Select(parameter => parameter.Name).Distinct().ToArray();
-        return UninformativeParameterNames.Cover(reported: reportedNames, sameType: sameTypeNames);
+        var allNames = (site.Method.ReducedFrom ?? site.Method).Parameters.Select(parameter => parameter.Name).ToArray();
+        return UninformativeParameterNames.Cover(reported: reportedNames, allOfMethod: allNames);
     }
 
     // Naming leaves the original argument correspondence applicable. It can only

@@ -12,21 +12,24 @@ internal static class UninformativeParameterNames
 {
     private static readonly char[] Digits = "0123456789".ToCharArray();
 
-    /// <param name="reported">Names of the parameters whose arguments have no name in the call.</param>
-    /// <param name="sameType">Names of all parameters of the same type, <paramref name="reported"/> included.</param>
-    public static bool Cover(IReadOnlyCollection<string> reported, IReadOnlyCollection<string> sameType)
+    public static bool Cover(IReadOnlyCollection<string> reported, IReadOnlyCollection<string> allOfMethod)
     {
         if (reported.All(IsSingleLetter))
         {
             return true;
         }
 
-        return ShareNumberedStem(reported, sameType);
+        if (ShareNumberedStem(reported, allOfMethod))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsSingleLetter(string name) => name.Length == 1 && char.IsLetter(name[0]);
 
-    private static bool ShareNumberedStem(IReadOnlyCollection<string> reported, IReadOnlyCollection<string> sameType)
+    private static bool ShareNumberedStem(IReadOnlyCollection<string> reported, IReadOnlyCollection<string> allOfMethod)
     {
         var stems = reported.Select(NumberedStem).Distinct(StringComparer.Ordinal).ToArray();
         if (stems.Length != 1)
@@ -41,12 +44,22 @@ internal static class UninformativeParameterNames
 
         // The number only counts arguments when another parameter has the same stem.
         // In a lone name such as utf8 it is part of the meaning.
-        return sameType.Count(name => NumberedStem(name) == stem) > 1;
+        if (allOfMethod.Count(name => NumberedStem(name) == stem) < 2)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static string? NumberedStem(string name)
     {
         var stem = name.TrimEnd(Digits);
-        return stem.Length == name.Length ? null : stem;
+        if (stem.Length == name.Length)
+        {
+            return null;
+        }
+
+        return stem;
     }
 }

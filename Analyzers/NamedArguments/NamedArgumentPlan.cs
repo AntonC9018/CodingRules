@@ -30,8 +30,11 @@ internal sealed class NamedArgumentPlan
             token.ThrowIfCancellationRequested();
             if (group.Key is not ITypeSymbol { TypeKind: not TypeKind.Error and not TypeKind.Dynamic }
                 || group.Distinct(SymbolEqualityComparer.Default).Count() < 2) continue;
-            for (var index = 0; index < site.Arguments.Length; index++)
-                if (!NamedArgumentSite.Named(site.Arguments[index]) && NamedArgumentTypes.Instance.Equals(site.BoundArguments[index].Parameter!.Type, group.Key)) indices.Add(index);
+            var unnamed = Enumerable.Range(start: 0, count: site.Arguments.Length)
+                .Where(index => !NamedArgumentSite.Named(site.Arguments[index]) && NamedArgumentTypes.Instance.Equals(site.BoundArguments[index].Parameter!.Type, group.Key))
+                .ToImmutableArray();
+            if (HasUninformativeNames(site, model.Compilation, unnamed, group)) continue;
+            indices.AddRange(unnamed);
         }
         if (indices.Count == 0) return null;
         if (CompilerDiagnostics.HasError(model, owner, token)) return null;
@@ -48,6 +51,17 @@ internal sealed class NamedArgumentPlan
 
     public SyntaxNode Rewrite() => Site.Owner.ReplaceNodes(Indices.Select(index => Site.Arguments[index]), (old, _) =>
         NamedArgumentSite.Name(old, Site.BoundArguments[Site.Arguments.IndexOf(old)].Parameter!.Name));
+
+    // An author of this assembly can rename the parameters, so only other assemblies are exempt.
+    // Compare assemblies, not source locations: a project reference has locations in the IDE,
+    // where it is a compilation, but none on the command line, where it is metadata.
+    private static bool HasUninformativeNames(NamedArgumentSite site, Compilation compilation, ImmutableArray<int> unnamed, IEnumerable<IParameterSymbol> sameType)
+    {
+        if (SymbolEqualityComparer.Default.Equals(site.Method.ContainingAssembly, compilation.Assembly)) return false;
+        var reportedNames = unnamed.Select(index => site.BoundArguments[index].Parameter!.Name).Distinct().ToArray();
+        var sameTypeNames = sameType.Select(parameter => parameter.Name).Distinct().ToArray();
+        return UninformativeParameterNames.Cover(reported: reportedNames, sameType: sameTypeNames);
+    }
 
     // Naming leaves the original argument correspondence applicable. It can only
     // enable a new overload by changing that overload's source-to-parameter map.

@@ -1,8 +1,23 @@
 # Named arguments (CR0500)
 
 When several arguments of a call have the same type, all of them need names.
-`Equals` methods and framework calls with a well-known order, such as `Math.Min`, `string.Replace`
-and `Path.Combine`, are exempt.
+`Equals` methods and `string.Replace` are exempt.
+
+## Names that say nothing
+
+For methods, constructors and delegates of another assembly, CR0500 leaves arguments positional
+when naming them would tell the reader nothing. That is so when the parameters it would report
+for a type are all one of these:
+
+- single letters, as in `math.dot(x, y)`, `Mathf.Max(a, b)`, `math.sincos(x, out s, out c)` and
+  `new float3(x, y, z)`;
+- one stem with numbers, as in `Math.Max(val1, val2)` and `Path.Combine(path1, path2)`.
+
+A single informative name is enough to report them all, as in
+`Scale(float x, float y, float factor)`.
+
+A project that you reference counts as another assembly. In the same project, `x` and `y` are still
+reported: rename the parameters or allow positional arguments.
 
 ## Allow positional arguments
 

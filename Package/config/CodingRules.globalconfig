@@ -12,309 +12,615 @@ csharp_indent_case_contents_when_block = false
 csharp_new_line_before_members_in_object_initializers = true
 roslynator_use_block_body_when_expression_spans_over_multiple_lines = true
 
+# Add blank line after embedded statement.
 dotnet_diagnostic.RCS0001.severity = none
+# Add blank line after #region.
 dotnet_diagnostic.RCS0002.severity = none
+# Add blank line after using directive list.
 dotnet_diagnostic.RCS0003.severity = none
+# Add blank line before #endregion.
 dotnet_diagnostic.RCS0005.severity = none
+# Add blank line before using directive list.
 dotnet_diagnostic.RCS0006.severity = none
+# Add blank line between accessors.
 dotnet_diagnostic.RCS0007.severity = none
+# Add blank line between closing brace and next statement.
 dotnet_diagnostic.RCS0008.severity = none
+# Add blank line between declaration and documentation comment.
 dotnet_diagnostic.RCS0009.severity = none
+# Add blank line between declarations.
 dotnet_diagnostic.RCS0010.severity = none
+# Add/remove blank line between single-line accessors.
 dotnet_diagnostic.RCS0011.severity = none
+# Old option of RCS0011, not a rule now: remove the blank line instead.
 dotnet_diagnostic.RCS0011i.severity = none
+# Add blank line between single-line declarations.
 dotnet_diagnostic.RCS0012.severity = none
+# Add blank line between single-line declarations of different kind.
 dotnet_diagnostic.RCS0013.severity = none
+# Replaced by RCS0061. Add blank line between switch sections.
 dotnet_diagnostic.RCS0014.severity = none
+# Add/remove blank line between using directives.
 dotnet_diagnostic.RCS0015.severity = none
+# Old option of RCS0015, not a rule now: remove the blank line between different root namespaces.
 dotnet_diagnostic.RCS0015i.severity = none
+# Put each attribute list on its own line, above the declaration.
 dotnet_diagnostic.RCS0016.severity = none
+# Format accessor's braces on a single line or multiple lines.
 dotnet_diagnostic.RCS0020.severity = none
+# Format block's braces on a single line or multiple lines.
 dotnet_diagnostic.RCS0021.severity = none
+# Replaced by RCS0021. Add new line after opening brace of empty block.
 dotnet_diagnostic.RCS0022.severity = none
+# Format type declaration's braces.
 dotnet_diagnostic.RCS0023.severity = none
+# Add new line after switch label.
 dotnet_diagnostic.RCS0024.severity = none
+# Put an accessor that has a body on its own line.
 dotnet_diagnostic.RCS0025.severity = none
+# Place new line after/before binary operator.
 dotnet_diagnostic.RCS0027.severity = none
+# Old option of RCS0027, not a rule now: break the line after the operator, not before.
 dotnet_diagnostic.RCS0027i.severity = none
+# Place new line after/before '?:' operator.
 dotnet_diagnostic.RCS0028.severity = none
+# Old option of RCS0028, not a rule now: break the line after the operator, not before.
 dotnet_diagnostic.RCS0028i.severity = none
+# Put constructor initializer on its own line.
 dotnet_diagnostic.RCS0029.severity = none
+# Put embedded statement on its own line.
 dotnet_diagnostic.RCS0030.severity = none
+# Put enum member on its own line.
 dotnet_diagnostic.RCS0031.severity = none
+# Place new line after/before arrow token.
 dotnet_diagnostic.RCS0032.severity = none
+# Old option of RCS0032, not a rule now: break the line after the arrow, not before.
 dotnet_diagnostic.RCS0032i.severity = none
+# Put statement on its own line.
 dotnet_diagnostic.RCS0033.severity = none
+# Put type parameter constraint on its own line.
 dotnet_diagnostic.RCS0034.severity = none
+# Remove blank line between single-line declarations of same kind.
 dotnet_diagnostic.RCS0036.severity = none
+# Replaced by RCS0015. Remove blank line between using directives with same root namespace.
 dotnet_diagnostic.RCS0038.severity = none
+# Remove new line before base list.
 dotnet_diagnostic.RCS0039.severity = none
+# Remove new line between 'if' keyword and 'else' keyword.
 dotnet_diagnostic.RCS0041.severity = none
+# Put auto-accessors on a single line: { get; set; }.
 dotnet_diagnostic.RCS0042.severity = warning
+# Replaced by RCS0020. Format accessor's braces on a single line when expression is on single line.
 dotnet_diagnostic.RCS0043.severity = none
+# Use carriage return + linefeed as new line.
 dotnet_diagnostic.RCS0044.severity = none
+# Use linefeed as new line.
 dotnet_diagnostic.RCS0045.severity = none
+# Use spaces instead of tab.
 dotnet_diagnostic.RCS0046.severity = none
+# Replaced by RCS0053. Wrap and indent each node in list.
 dotnet_diagnostic.RCS0047.severity = none
+# Put initializer on a single line.
 dotnet_diagnostic.RCS0048.severity = none
+# Add blank line after top comment.
 dotnet_diagnostic.RCS0049.severity = none
+# Add blank line before top declaration.
 dotnet_diagnostic.RCS0050.severity = none
+# Add/remove new line before 'while' in 'do' statement.
 dotnet_diagnostic.RCS0051.severity = none
+# Old option of RCS0051, not a rule now: remove the new line instead.
 dotnet_diagnostic.RCS0051i.severity = none
+# Place new line after/before equals token.
 dotnet_diagnostic.RCS0052.severity = none
+# Old option of RCS0052, not a rule now: break the line after the equals sign, not before.
 dotnet_diagnostic.RCS0052i.severity = none
+# Fix the wrapping and indentation of a parameter, argument or similar list.
 dotnet_diagnostic.RCS0053.severity = none
+# Fix formatting of a call chain.
 dotnet_diagnostic.RCS0054.severity = none
+# Fix formatting of a binary expression chain.
 dotnet_diagnostic.RCS0055.severity = none
+# A line is longer than the maximum length (140 characters by default).
 dotnet_diagnostic.RCS0056.severity = none
+# Normalize whitespace at the beginning of a file.
 dotnet_diagnostic.RCS0057.severity = none
+# Normalize whitespace at the end of a file.
 dotnet_diagnostic.RCS0058.severity = none
+# Place new line after/before null-conditional operator.
 dotnet_diagnostic.RCS0059.severity = none
+# Add/remove line after file scoped namespace declaration.
 dotnet_diagnostic.RCS0060.severity = none
+# Add/remove blank line between switch sections.
 dotnet_diagnostic.RCS0061.severity = none
+# Put expression body on its own line.
 dotnet_diagnostic.RCS0062.severity = none
+# Remove unnecessary blank line.
 dotnet_diagnostic.RCS0063.severity = none
+# Add braces to a statement body that spans multiple lines.
 dotnet_diagnostic.RCS1001.severity = none
+# Remove braces around a single statement.
 dotnet_diagnostic.RCS1002.severity = none
+# Add braces to an if-else when a branch spans multiple lines.
 dotnet_diagnostic.RCS1003.severity = none
+# Remove braces from if-else.
 dotnet_diagnostic.RCS1004.severity = none
+# Simplify nested using statement.
 dotnet_diagnostic.RCS1005.severity = none
+# Merge 'else' with nested 'if'.
 dotnet_diagnostic.RCS1006.severity = none
+# Add braces to a statement body that has none.
 dotnet_diagnostic.RCS1007.severity = none
+# Replaced by RCS1264. Use explicit type instead of 'var' (when the type is not obvious).
 dotnet_diagnostic.RCS1008.severity = none
+# Replaced by RCS1264. Use explicit type instead of 'var' (foreach variable).
 dotnet_diagnostic.RCS1009.severity = none
+# Replaced by RCS1264. Use 'var' instead of explicit type (when the type is obvious).
 dotnet_diagnostic.RCS1010.severity = none
+# Replaced by RCS1264. Use explicit type instead of 'var' (when the type is obvious).
 dotnet_diagnostic.RCS1012.severity = none
+# Use the C# keyword for a built-in type: int, not Int32.
 dotnet_diagnostic.RCS1013.severity = none
+# Use an explicitly or implicitly typed array: new int[] or new[].
 dotnet_diagnostic.RCS1014.severity = none
+# Old option of RCS1014, not a rule now: use new[] when the type is obvious.
 dotnet_diagnostic.RCS1014a.severity = none
+# Old option of RCS1014, not a rule now: use new[].
 dotnet_diagnostic.RCS1014i.severity = none
+# Use nameof operator.
 dotnet_diagnostic.RCS1015.severity = none
+# Use a block body { } or an expression body =>.
 dotnet_diagnostic.RCS1016.severity = warning
+# Old option of RCS1016, not a rule now: use a block body when the expression spans multiple lines.
 dotnet_diagnostic.RCS1016a.severity = none
+# Old option of RCS1016, not a rule now: use a block body when the declaration spans multiple lines.
 dotnet_diagnostic.RCS1016b.severity = none
+# Old option of RCS1016, not a rule now: use a block body.
 dotnet_diagnostic.RCS1016i.severity = none
+# Add/remove accessibility modifiers.
 dotnet_diagnostic.RCS1018.severity = none
+# Old option of RCS1018, not a rule now: remove the modifiers instead.
 dotnet_diagnostic.RCS1018i.severity = none
+# Order modifiers.
 dotnet_diagnostic.RCS1019.severity = none
+# Simplify Nullable<T> to T?.
 dotnet_diagnostic.RCS1020.severity = none
+# Use an expression body for a lambda whose block has one statement.
 dotnet_diagnostic.RCS1021.severity = none
+# Remove unnecessary braces in switch section.
 dotnet_diagnostic.RCS1031.severity = none
+# Remove redundant parentheses.
 dotnet_diagnostic.RCS1032.severity = none
+# Remove a redundant 'true' or 'false', as in x == true.
 dotnet_diagnostic.RCS1033.severity = none
+# Remove redundant 'sealed' modifier.
 dotnet_diagnostic.RCS1034.severity = none
+# Replaced by RCS1260. Remove redundant comma in initializer.
 dotnet_diagnostic.RCS1035.severity = none
+# Replaced by RCS0063. Remove unnecessary blank line.
 dotnet_diagnostic.RCS1036.severity = none
+# Old option of RCS1036, not a rule now: remove the blank line between } and a switch section.
 dotnet_diagnostic.RCS1036a.severity = none
+# Remove trailing white-space.
 dotnet_diagnostic.RCS1037.severity = none
+# Replaced by RCS1259. Remove empty statement.
 dotnet_diagnostic.RCS1038.severity = none
+# Remove argument list from attribute.
 dotnet_diagnostic.RCS1039.severity = none
+# Replaced by RCS1259. Remove empty 'else' clause.
 dotnet_diagnostic.RCS1040.severity = none
+# Replaced by RCS1259. Remove empty initializer.
 dotnet_diagnostic.RCS1041.severity = none
+# Remove enum default underlying type.
 dotnet_diagnostic.RCS1042.severity = none
+# Remove 'partial' modifier from type with a single part.
 dotnet_diagnostic.RCS1043.severity = none
+# Rethrow with 'throw;', not 'throw ex;', to keep the stack trace.
 dotnet_diagnostic.RCS1044.severity = none
+# Asynchronous method name should end with 'Async'.
 dotnet_diagnostic.RCS1046.severity = none
+# Non-asynchronous method name should not end with 'Async'.
 dotnet_diagnostic.RCS1047.severity = none
+# Use lambda expression instead of anonymous method.
 dotnet_diagnostic.RCS1048.severity = none
+# Simplify boolean comparison.
 dotnet_diagnostic.RCS1049.severity = none
+# Include/omit parentheses when creating new object.
 dotnet_diagnostic.RCS1050.severity = none
+# Old option of RCS1050, not a rule now: remove the parentheses instead.
 dotnet_diagnostic.RCS1050i.severity = none
+# Add/remove parentheses from condition in conditional operator.
 dotnet_diagnostic.RCS1051.severity = none
+# Old option of RCS1051, not a rule now: remove the parentheses around a single token.
 dotnet_diagnostic.RCS1051a.severity = none
+# Declare each attribute separately.
 dotnet_diagnostic.RCS1052.severity = none
+# Unnecessary semicolon at the end of declaration.
 dotnet_diagnostic.RCS1055.severity = none
+# Avoid usage of using alias directive.
 dotnet_diagnostic.RCS1056.severity = none
+# Use compound assignment: x += 1, not x = x + 1.
 dotnet_diagnostic.RCS1058.severity = none
+# Avoid locking on publicly accessible instance.
 dotnet_diagnostic.RCS1059.severity = none
+# Declare each type in separate file.
 dotnet_diagnostic.RCS1060.severity = none
+# Merge 'if' with nested 'if'.
 dotnet_diagnostic.RCS1061.severity = none
+# Replaced by RCS1252. Avoid usage of do statement to create an infinite loop.
 dotnet_diagnostic.RCS1063.severity = none
+# Replaced by RCS1252. Avoid usage of for statement to create an infinite loop.
 dotnet_diagnostic.RCS1064.severity = none
+# Replaced by RCS1252. Avoid usage of while statement to create an infinite loop.
 dotnet_diagnostic.RCS1065.severity = none
+# Replaced by RCS1259. Remove empty 'finally' clause.
 dotnet_diagnostic.RCS1066.severity = none
+# Simplify a logical negation: a != b, not !(a == b).
 dotnet_diagnostic.RCS1068.severity = none
+# Remove a case label that shares its section with 'default'.
 dotnet_diagnostic.RCS1069.severity = none
+# Remove a default switch section that only breaks.
 dotnet_diagnostic.RCS1070.severity = none
+# Remove redundant base constructor call.
 dotnet_diagnostic.RCS1071.severity = none
+# Replaced by RCS1259. Remove empty namespace declaration.
 dotnet_diagnostic.RCS1072.severity = none
+# Return the condition directly instead of 'if' with return true/false.
 dotnet_diagnostic.RCS1073.severity = none
+# Remove redundant constructor.
 dotnet_diagnostic.RCS1074.severity = none
+# Avoid empty catch clause that catches System.Exception.
 dotnet_diagnostic.RCS1075.severity = none
+# Optimize LINQ method call.
 dotnet_diagnostic.RCS1077.severity = none
+# Use "" or 'string.Empty'.
 dotnet_diagnostic.RCS1078.severity = none
+# Old option of RCS1078, not a rule now: use string.Empty, not "".
 dotnet_diagnostic.RCS1078i.severity = none
+# Implement the member instead of throwing NotImplementedException.
 dotnet_diagnostic.RCS1079.severity = none
+# Use 'Count/Length' property instead of 'Any' method.
 dotnet_diagnostic.RCS1080.severity = none
+# Declare each variable in its own statement.
 dotnet_diagnostic.RCS1081.severity = none
+# Use a ?? b instead of a != null ? a : b.
 dotnet_diagnostic.RCS1084.severity = none
+# Use an auto-property instead of a property that only wraps a field.
 dotnet_diagnostic.RCS1085.severity = none
+# Use ++ or -- instead of adding or subtracting 1.
 dotnet_diagnostic.RCS1089.severity = none
+# Add/remove 'ConfigureAwait(false)' call.
 dotnet_diagnostic.RCS1090.severity = none
+# Old option of RCS1090, not a rule now: remove the call instead.
 dotnet_diagnostic.RCS1090i.severity = none
+# Replaced by RCS1259. Remove empty region.
 dotnet_diagnostic.RCS1091.severity = none
+# File contains no code.
 dotnet_diagnostic.RCS1093.severity = none
+# Put using directives at the top of the file, not inside a namespace.
 dotnet_diagnostic.RCS1094.severity = none
+# Use 'HasFlag' method or bitwise operator.
 dotnet_diagnostic.RCS1096.severity = none
+# Old option of RCS1096, not a rule now: use HasFlag, not a bitwise operator.
 dotnet_diagnostic.RCS1096i.severity = none
+# Remove redundant 'ToString' call.
 dotnet_diagnostic.RCS1097.severity = none
+# Constant values should be placed on right side of comparisons.
 dotnet_diagnostic.RCS1098.severity = none
+# Default label should be the last label in a switch section.
 dotnet_diagnostic.RCS1099.severity = none
+# Replaced by RCS1253. Format documentation summary on a single line.
 dotnet_diagnostic.RCS1100.severity = none
+# Replaced by RCS1253. Format documentation summary on multiple lines.
 dotnet_diagnostic.RCS1101.severity = none
+# Make a class with only static members static.
 dotnet_diagnostic.RCS1102.severity = none
+# Assign the condition directly instead of 'if' assigning true/false.
 dotnet_diagnostic.RCS1103.severity = none
+# Simplify conditional expression.
 dotnet_diagnostic.RCS1104.severity = none
+# Remove an interpolation that adds nothing to the string.
 dotnet_diagnostic.RCS1105.severity = none
+# Replaced by RCS1259. Remove empty destructor.
 dotnet_diagnostic.RCS1106.severity = none
+# Remove redundant 'ToCharArray' call.
 dotnet_diagnostic.RCS1107.severity = none
+# Add 'static' modifier to all partial class declarations.
 dotnet_diagnostic.RCS1108.severity = none
+# Declare type inside namespace.
 dotnet_diagnostic.RCS1110.severity = none
+# Add braces to switch section with multiple statements.
 dotnet_diagnostic.RCS1111.severity = none
+# Combine 'Enumerable.Where' method chain.
 dotnet_diagnostic.RCS1112.severity = none
+# Use 'string.IsNullOrEmpty' method.
 dotnet_diagnostic.RCS1113.severity = none
+# Remove redundant delegate creation.
 dotnet_diagnostic.RCS1114.severity = none
+# Mark local variable as const.
 dotnet_diagnostic.RCS1118.severity = none
+# Add parentheses that make operator precedence clear.
 dotnet_diagnostic.RCS1123.severity = none
+# Inline a local variable that is used only once.
 dotnet_diagnostic.RCS1124.severity = none
+# Add braces to every branch of an if-else.
 dotnet_diagnostic.RCS1126.severity = none
+# Use ?? instead of an 'if' or conditional that checks for null.
 dotnet_diagnostic.RCS1128.severity = none
+# Remove a field initializer that only sets the default value.
 dotnet_diagnostic.RCS1129.severity = none
+# Bitwise operation on an enum without the Flags attribute.
 dotnet_diagnostic.RCS1130.severity = none
+# Remove an override that only calls the base member.
 dotnet_diagnostic.RCS1132.severity = none
+# Remove a Dispose or Close call that 'using' already makes.
 dotnet_diagnostic.RCS1133.severity = none
+# Remove a statement that has no effect, such as a final 'return;'.
 dotnet_diagnostic.RCS1134.severity = none
+# A Flags enum should have a member with the value zero.
 dotnet_diagnostic.RCS1135.severity = none
+# Merge switch sections with equivalent content.
 dotnet_diagnostic.RCS1136.severity = none
+# Fill in an empty summary in a documentation comment.
 dotnet_diagnostic.RCS1138.severity = none
+# Add a missing summary element to a documentation comment.
 dotnet_diagnostic.RCS1139.severity = none
+# Document the exceptions a member throws.
 dotnet_diagnostic.RCS1140.severity = none
+# Add 'param' element to documentation comment.
 dotnet_diagnostic.RCS1141.severity = none
+# Add 'typeparam' element to documentation comment.
 dotnet_diagnostic.RCS1142.severity = none
+# Simplify a ?? expression where one side is redundant.
 dotnet_diagnostic.RCS1143.severity = none
+# Remove redundant 'as' operator.
 dotnet_diagnostic.RCS1145.severity = none
+# Use x?.Y instead of x != null && x.Y.
 dotnet_diagnostic.RCS1146.severity = none
+# Remove redundant cast.
 dotnet_diagnostic.RCS1151.severity = none
+# Sort enum members by value.
 dotnet_diagnostic.RCS1154.severity = none
+# Use StringComparison when comparing strings.
 dotnet_diagnostic.RCS1155.severity = none
+# Use string.Length instead of comparison with empty string.
 dotnet_diagnostic.RCS1156.severity = none
+# Composite enum value contains undefined flag.
 dotnet_diagnostic.RCS1157.severity = none
+# A static member in a generic type should use a type parameter.
 dotnet_diagnostic.RCS1158.severity = none
+# Use EventHandler<T>.
 dotnet_diagnostic.RCS1159.severity = none
+# Abstract type should not have public constructors.
 dotnet_diagnostic.RCS1160.severity = none
+# Give every enum member an explicit value.
 dotnet_diagnostic.RCS1161.severity = none
+# Avoid chained assignments: a = b = c.
 dotnet_diagnostic.RCS1162.severity = none
+# Unused parameter.
 dotnet_diagnostic.RCS1163.severity = none
+# Unused type parameter.
 dotnet_diagnostic.RCS1164.severity = none
+# Compare an unconstrained type parameter with default, not null.
 dotnet_diagnostic.RCS1165.severity = none
+# A value type is never equal to null.
 dotnet_diagnostic.RCS1166.severity = none
+# A parameter's name differs from its name in the base member.
 dotnet_diagnostic.RCS1168.severity = none
+# Make field read-only.
 dotnet_diagnostic.RCS1169.severity = none
+# Remove a private setter that is never used after construction.
 dotnet_diagnostic.RCS1170.severity = none
+# Simplify lazy initialization with ??.
 dotnet_diagnostic.RCS1171.severity = none
+# Use 'is' operator instead of 'as' operator.
 dotnet_diagnostic.RCS1172.severity = none
+# Use ?? instead of an 'if' that replaces null.
 dotnet_diagnostic.RCS1173.severity = none
+# Return the task directly when async/await adds nothing.
 dotnet_diagnostic.RCS1174.severity = none
+# An extension method doesn't use its 'this' parameter.
 dotnet_diagnostic.RCS1175.severity = none
+# Replaced by RCS1264. Use 'var' instead of explicit type (when the type is not obvious).
 dotnet_diagnostic.RCS1176.severity = none
+# Replaced by RCS1264. Use 'var' instead of explicit type (in foreach).
 dotnet_diagnostic.RCS1177.severity = none
+# Return the value directly instead of assigning it to a variable first.
 dotnet_diagnostic.RCS1179.severity = none
+# Inline lazy initialization into the expression that uses the value.
 dotnet_diagnostic.RCS1180.severity = none
+# Convert comment to documentation comment.
 dotnet_diagnostic.RCS1181.severity = none
+# Remove an interface that another base type already implements.
 dotnet_diagnostic.RCS1182.severity = none
+# Use Regex instance instead of static method.
 dotnet_diagnostic.RCS1186.severity = none
+# Use a constant instead of a static readonly field.
 dotnet_diagnostic.RCS1187.severity = none
+# Remove redundant auto-property initialization.
 dotnet_diagnostic.RCS1188.severity = none
+# Add or remove region name.
 dotnet_diagnostic.RCS1189.severity = none
+# Join string literals that are concatenated with +.
 dotnet_diagnostic.RCS1190.severity = none
+# Write a combined flag value with names: A | B, not 3.
 dotnet_diagnostic.RCS1191.severity = none
+# Remove @ from a string that doesn't need it.
 dotnet_diagnostic.RCS1192.severity = none
+# Overriding member should not change 'params' modifier.
 dotnet_diagnostic.RCS1193.severity = none
+# Give an exception class the standard exception constructors.
 dotnet_diagnostic.RCS1194.severity = none
+# Use a ^ b instead of (a && !b) || (!a && b).
 dotnet_diagnostic.RCS1195.severity = none
+# Call extension method as instance method.
 dotnet_diagnostic.RCS1196.severity = none
+# Pass the parts to StringBuilder separately instead of building a string first.
 dotnet_diagnostic.RCS1197.severity = none
+# Avoid unnecessary boxing of value type.
 dotnet_diagnostic.RCS1198.severity = none
+# Unnecessary null check.
 dotnet_diagnostic.RCS1199.severity = none
+# Call 'Enumerable.ThenBy' instead of 'Enumerable.OrderBy'.
 dotnet_diagnostic.RCS1200.severity = none
+# Chain calls on the same object: x.A().B().
 dotnet_diagnostic.RCS1201.severity = none
+# Avoid using a result that may be null, such as from FirstOrDefault or 'as'.
 dotnet_diagnostic.RCS1202.severity = none
+# Put AttributeUsage on an attribute class.
 dotnet_diagnostic.RCS1203.severity = none
+# Use EventArgs.Empty instead of new EventArgs().
 dotnet_diagnostic.RCS1204.severity = none
+# Order named arguments according to the order of parameters.
 dotnet_diagnostic.RCS1205.severity = none
+# Use x?.Y instead of x != null ? x.Y : null.
 dotnet_diagnostic.RCS1206.severity = none
+# Use a lambda or a method group.
 dotnet_diagnostic.RCS1207.severity = none
+# Old option of RCS1207, not a rule now: use a lambda, not a method group.
 dotnet_diagnostic.RCS1207i.severity = none
+# Reduce nesting by inverting an 'if' and returning early.
 dotnet_diagnostic.RCS1208.severity = none
+# Order type parameter constraints.
 dotnet_diagnostic.RCS1209.severity = none
+# Return a completed task instead of null.
 dotnet_diagnostic.RCS1210.severity = none
+# Remove 'else' after a branch that always leaves the method or loop.
 dotnet_diagnostic.RCS1211.severity = none
+# Remove redundant assignment.
 dotnet_diagnostic.RCS1212.severity = none
+# Remove unused member declaration.
 dotnet_diagnostic.RCS1213.severity = none
+# Remove $ from a string that has no interpolations.
 dotnet_diagnostic.RCS1214.severity = none
+# Expression is always equal to true/false.
 dotnet_diagnostic.RCS1215.severity = none
+# Unnecessary unsafe context.
 dotnet_diagnostic.RCS1216.severity = none
+# Convert interpolated string to concatenation.
 dotnet_diagnostic.RCS1217.severity = none
+# Simplify branching, such as an empty 'if' or an 'if' that only breaks a loop.
 dotnet_diagnostic.RCS1218.severity = none
+# Use x is T y instead of 'is' followed by a cast.
 dotnet_diagnostic.RCS1220.severity = none
+# Use x is T y instead of 'as' followed by a null check.
 dotnet_diagnostic.RCS1221.severity = none
+# Merge adjacent preprocessor directives, such as #pragma warning.
 dotnet_diagnostic.RCS1222.severity = none
+# Mark publicly visible type with DebuggerDisplay attribute.
 dotnet_diagnostic.RCS1223.severity = none
+# Make method an extension method.
 dotnet_diagnostic.RCS1224.severity = none
+# Seal a class that has only private constructors.
 dotnet_diagnostic.RCS1225.severity = none
+# Separate paragraphs in a documentation comment with <para>.
 dotnet_diagnostic.RCS1226.severity = none
+# Check arguments before an iterator starts, not on its first MoveNext.
 dotnet_diagnostic.RCS1227.severity = none
+# Unused element in a documentation comment.
 dotnet_diagnostic.RCS1228.severity = none
+# Await a task inside 'using' or 'try' instead of returning it.
 dotnet_diagnostic.RCS1229.severity = none
+# Use foreach instead of calling MoveNext on an enumerator.
 dotnet_diagnostic.RCS1230.severity = none
+# Pass a large readonly struct by read-only reference ('in').
 dotnet_diagnostic.RCS1231.severity = none
+# Put documentation elements in the order of the parameters.
 dotnet_diagnostic.RCS1232.severity = none
+# Use && and || instead of & and | on booleans.
 dotnet_diagnostic.RCS1233.severity = none
+# Duplicate enum value.
 dotnet_diagnostic.RCS1234.severity = none
+# Replace a method call with a cheaper equivalent.
 dotnet_diagnostic.RCS1235.severity = none
+# Use catch ... when instead of rethrowing inside the catch block.
 dotnet_diagnostic.RCS1236.severity = none
+# Replaced by RCS1254. Use bit shift operator.
 dotnet_diagnostic.RCS1237.severity = none
+# Avoid nested ?: operators.
 dotnet_diagnostic.RCS1238.severity = none
+# Use 'for' statement instead of 'while' statement.
 dotnet_diagnostic.RCS1239.severity = none
+# Operator is unnecessary.
 dotnet_diagnostic.RCS1240.severity = none
+# Implement the non-generic interface too, such as IComparable with IComparable<T>.
 dotnet_diagnostic.RCS1241.severity = none
+# Don't pass a non-readonly struct by 'in', which causes hidden copies.
 dotnet_diagnostic.RCS1242.severity = none
+# Duplicate word in a comment.
 dotnet_diagnostic.RCS1243.severity = none
+# Use default instead of default(T).
 dotnet_diagnostic.RCS1244.severity = none
+# Use x[0] instead of x.First() or x.ElementAt(0).
 dotnet_diagnostic.RCS1246.severity = none
+# Fix documentation comment tag.
 dotnet_diagnostic.RCS1247.severity = none
+# Check for null with == or with 'is null'.
 dotnet_diagnostic.RCS1248.severity = none
+# Old option of RCS1248, not a rule now: use ==, not 'is null'.
 dotnet_diagnostic.RCS1248i.severity = none
+# Remove a ! (null-forgiving) that isn't needed.
 dotnet_diagnostic.RCS1249.severity = none
+# Use new() or new T().
 dotnet_diagnostic.RCS1250.severity = none
+# Remove unnecessary braces from record declaration.
 dotnet_diagnostic.RCS1251.severity = none
+# Use while (true) or for (;;) for infinite loops.
 dotnet_diagnostic.RCS1252.severity = none
+# Put the summary of a documentation comment on one line or on several.
 dotnet_diagnostic.RCS1253.severity = none
+# Write flag values as numbers or as bit shifts: 4 or 1 << 2.
 dotnet_diagnostic.RCS1254.severity = none
+# Use ArgumentNullException.ThrowIfNull for argument checks.
 dotnet_diagnostic.RCS1255.severity = none
+# Null check on an argument that is nullable or optional.
 dotnet_diagnostic.RCS1256.severity = none
+# Use the enum member's name instead of casting a number.
 dotnet_diagnostic.RCS1257.severity = none
+# Remove a flag that another flag in the expression already contains.
 dotnet_diagnostic.RCS1258.severity = none
+# Remove empty syntax: statements, else, finally, initializers, regions and so on.
 dotnet_diagnostic.RCS1259.severity = none
+# Add/remove trailing comma.
 dotnet_diagnostic.RCS1260.severity = none
+# Use 'await using' for a resource that can be disposed asynchronously.
 dotnet_diagnostic.RCS1261.severity = none
+# Unnecessary raw string literal.
 dotnet_diagnostic.RCS1262.severity = none
+# Invalid reference in a documentation comment.
 dotnet_diagnostic.RCS1263.severity = none
+# Use 'var' or explicit type.
 dotnet_diagnostic.RCS1264.severity = none
+# Remove a catch block that only rethrows.
 dotnet_diagnostic.RCS1265.severity = none
+# Use raw string literal.
 dotnet_diagnostic.RCS1266.severity = none
+# Use string interpolation instead of 'string.Concat'.
 dotnet_diagnostic.RCS1267.severity = none
+# Simplify a numeric comparison: a > b, not a - b > 0.
 dotnet_diagnostic.RCS1268.severity = none
+# Possible typo in a name or comment.
 dotnet_diagnostic.RCS2001.severity = none
+# For Roslyn code: use pattern matching instead of checking the syntax kind.
 dotnet_diagnostic.RCS9001.severity = none
+# For Roslyn code: use SyntaxNode.SpanStart instead of Span.Start.
 dotnet_diagnostic.RCS9002.severity = none
+# For Roslyn code: remove an unnecessary ?. operator.
 dotnet_diagnostic.RCS9003.severity = none
+# For Roslyn code: call Any() on a syntax list instead of reading Count.
 dotnet_diagnostic.RCS9004.severity = none
+# For Roslyn code: remove an unnecessary null check.
 dotnet_diagnostic.RCS9005.severity = none
+# For Roslyn code: use [] on a syntax list instead of First().
 dotnet_diagnostic.RCS9006.severity = none
+# For Roslyn code: use the returned object, because syntax trees are immutable.
 dotnet_diagnostic.RCS9007.severity = none
+# For Roslyn code: call Last() on a syntax list instead of using [].
 dotnet_diagnostic.RCS9008.severity = none
+# For Roslyn code: unknown language name in an export attribute.
 dotnet_diagnostic.RCS9009.severity = none
+# For Roslyn code: name the refactoring provider in its export attribute.
 dotnet_diagnostic.RCS9010.severity = none
+# For Roslyn code: name the code fix provider in its export attribute.
 dotnet_diagnostic.RCS9011.severity = none
+# An enabled rule needs a config option that isn't set.
 dotnet_diagnostic.ROS0003.severity = none

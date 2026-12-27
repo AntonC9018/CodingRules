@@ -280,7 +280,7 @@ dotnet_diagnostic.RCS1078i.severity = none
 dotnet_diagnostic.RCS1079.severity = none
 # Use 'Count/Length' property instead of 'Any' method.
 dotnet_diagnostic.RCS1080.severity = none
-# Declare each variable in its own statement.
+# Declare each variable in its own declaration.
 dotnet_diagnostic.RCS1081.severity = none
 # Use a ?? b instead of a != null ? a : b.
 dotnet_diagnostic.RCS1084.severity = none
@@ -318,7 +318,7 @@ dotnet_diagnostic.RCS1102.severity = none
 dotnet_diagnostic.RCS1103.severity = none
 # Simplify conditional expression.
 dotnet_diagnostic.RCS1104.severity = none
-# Remove an interpolation that adds nothing to the string.
+# Put a string literal straight into an interpolated string: $"abc", not $"a{"b"}c".
 dotnet_diagnostic.RCS1105.severity = none
 # Replaced by RCS1259. Remove empty destructor.
 dotnet_diagnostic.RCS1106.severity = none
@@ -424,13 +424,13 @@ dotnet_diagnostic.RCS1175.severity = none
 dotnet_diagnostic.RCS1176.severity = none
 # Replaced by RCS1264. Use 'var' instead of explicit type (in foreach).
 dotnet_diagnostic.RCS1177.severity = none
-# Return the value directly instead of assigning it to a variable first.
+# Return from each if-else or switch branch instead of assigning a variable and returning it after.
 dotnet_diagnostic.RCS1179.severity = none
 # Inline lazy initialization into the expression that uses the value.
 dotnet_diagnostic.RCS1180.severity = none
 # Convert comment to documentation comment.
 dotnet_diagnostic.RCS1181.severity = none
-# Remove an interface that another base type already implements.
+# Remove an interface that another interface in the same base list already includes.
 dotnet_diagnostic.RCS1182.severity = none
 # Use Regex instance instead of static method.
 dotnet_diagnostic.RCS1186.severity = none
@@ -484,7 +484,7 @@ dotnet_diagnostic.RCS1208.severity = none
 dotnet_diagnostic.RCS1209.severity = none
 # Return a completed task instead of null.
 dotnet_diagnostic.RCS1210.severity = none
-# Remove 'else' after a branch that always leaves the method or loop.
+# Remove 'else' after a branch that ends with return, throw, break, continue or goto.
 dotnet_diagnostic.RCS1211.severity = none
 # Remove redundant assignment.
 dotnet_diagnostic.RCS1212.severity = none
@@ -544,7 +544,7 @@ dotnet_diagnostic.RCS1239.severity = none
 dotnet_diagnostic.RCS1240.severity = none
 # Implement the non-generic interface too, such as IComparable with IComparable<T>.
 dotnet_diagnostic.RCS1241.severity = none
-# Don't pass a non-readonly struct by 'in', which causes hidden copies.
+# Don't pass a non-readonly struct by 'in', which can cause hidden copies.
 dotnet_diagnostic.RCS1242.severity = none
 # Duplicate word in a comment.
 dotnet_diagnostic.RCS1243.severity = none
@@ -600,7 +600,7 @@ dotnet_diagnostic.RCS1267.severity = none
 dotnet_diagnostic.RCS1268.severity = none
 # Possible typo in a name or comment.
 dotnet_diagnostic.RCS2001.severity = none
-# For Roslyn code: use pattern matching instead of checking the syntax kind.
+# For Roslyn code: use pattern matching instead of a syntax kind check followed by a cast.
 dotnet_diagnostic.RCS9001.severity = none
 # For Roslyn code: use SyntaxNode.SpanStart instead of Span.Start.
 dotnet_diagnostic.RCS9002.severity = none

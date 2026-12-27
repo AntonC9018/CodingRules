@@ -56,8 +56,8 @@ public sealed class NamedArgumentPolicyTests
             public class P
             {
                 [CodingRules.AllowPositionalArguments]
-                public static void M(int x, int y) { }
-                public static void N(int x, int y) { }
+                public static void M(int first, int second) { }
+                public static void N(int first, int second) { }
             }
             """);
         var arguments = TestSpan.Create("(1, 2)");

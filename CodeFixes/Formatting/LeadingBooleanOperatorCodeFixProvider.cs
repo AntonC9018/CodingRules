@@ -27,7 +27,12 @@ public sealed class LeadingBooleanOperatorCodeFixProvider : CodeFixProvider
         }
 
         return document;
-    });
+    }, ImmutableArray.Create(
+        FixAllScope.Document,
+        FixAllScope.Project,
+        FixAllScope.Solution,
+        FixAllScope.ContainingMember,
+        FixAllScope.ContainingType));
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {

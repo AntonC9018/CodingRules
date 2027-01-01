@@ -33,6 +33,8 @@ public sealed class InlineConditionHostTests
             "void M() { bool ok = A() && B() && D(); }",
             "void M() { bool ok = false; ok = A() && B() && D(); }",
             "static void Use(bool b) { } void M() { Use(A() && B() && D()); }",
+            "static void Use(bool b) { } async System.Threading.Tasks.Task M() => Use(A() && B() && D());",
+            "static void Use(bool b) { } void M() { System.Func<System.Threading.Tasks.Task> f = async () => Use(A() && B() && D()); }",
             "public C(bool b) { } void M() { var c = new C(A() && B() && D()); }",
             "void M() { var value = (A() && B() && D()) ? 1 : 2; }",
             "void M() { while (A() && B() && D()) { break; } }",

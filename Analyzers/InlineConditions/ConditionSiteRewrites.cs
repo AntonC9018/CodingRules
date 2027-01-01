@@ -119,10 +119,8 @@ internal static class ConditionSiteRewrites
         {
             var originalBody = expressionBody is ArrowExpressionClauseSyntax arrow ? arrow.Expression : (ExpressionSyntax)((LambdaExpressionSyntax)expressionBody).Body;
             var result = originalBody.ReplaceNode(expression, call);
-            var returnsVoid = expressionBody is LambdaExpressionSyntax lambda
-                ? plan.Model.GetSymbolInfo(lambda).Symbol is IMethodSymbol { ReturnsVoid: true }
-                : plan.Model.GetDeclaredSymbol(expressionBody.Parent!) is IMethodSymbol { ReturnsVoid: true };
-            StatementSyntax completion = returnsVoid ? SyntaxFactory.ExpressionStatement(result) : SyntaxFactory.ReturnStatement(result);
+            var discards = ExpressionBodies.DiscardsValue(expressionBody, plan.Model);
+            StatementSyntax completion = discards ? SyntaxFactory.ExpressionStatement(result) : SyntaxFactory.ReturnStatement(result);
             var block = SyntaxFactory.Block(helper, completion).WithAdditionalAnnotations(Generated);
             return ReplaceExpressionBody(root, expressionBody, block);
         }

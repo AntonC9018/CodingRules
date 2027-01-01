@@ -40,10 +40,8 @@ internal static class ProjectionRewrites
             if (!unavailable && host is ArrowExpressionClauseSyntax or LambdaExpressionSyntax)
             {
                 var hostExpression = host is ArrowExpressionClauseSyntax arrow ? arrow.Expression : (ExpressionSyntax)((LambdaExpressionSyntax)host).Body;
-                var returnsVoid = host is LambdaExpressionSyntax enclosing
-                    ? plan.Model.GetSymbolInfo(enclosing).Symbol is IMethodSymbol { ReturnsVoid: true }
-                    : plan.Model.GetDeclaredSymbol(host.Parent!) is IMethodSymbol { ReturnsVoid: true };
-                StatementSyntax completion = returnsVoid
+                var discards = ExpressionBodies.DiscardsValue(host, plan.Model);
+                StatementSyntax completion = discards
                     ? SyntaxFactory.ExpressionStatement(hostExpression.ReplaceNode(lambda, group))
                     : SyntaxFactory.ReturnStatement(hostExpression.ReplaceNode(lambda, group));
                 return ConditionSiteRewrites.ReplaceExpressionBody(root, host, SyntaxFactory.Block(typedHelper, completion).WithAdditionalAnnotations(Generated));

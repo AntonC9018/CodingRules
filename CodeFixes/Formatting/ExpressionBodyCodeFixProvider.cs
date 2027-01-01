@@ -149,14 +149,8 @@ public sealed class ExpressionBodyCodeFixProvider : CodeFixProvider
         if (expression is ThrowExpressionSyntax throwing)
             return SyntaxFactory.ThrowStatement(throwing.Expression).WithThrowKeyword(throwing.ThrowKeyword)
                 .WithSemicolonToken(semicolon);
-        if (symbol is IMethodSymbol method)
-        {
-            if (method.ReturnsVoid) return SyntaxFactory.ExpressionStatement(expression).WithSemicolonToken(semicolon);
-            // The shared safety check limits non-void async returns to the four
-            // framework Task/ValueTask contracts; only the generic pair returns a value.
-            if (method.IsAsync && method.ReturnType is INamedTypeSymbol { Arity: 0 })
-                return SyntaxFactory.ExpressionStatement(expression).WithSemicolonToken(semicolon);
-        }
+        if (symbol is IMethodSymbol method && ExpressionBodies.ReturnsNoValue(method))
+            return SyntaxFactory.ExpressionStatement(expression).WithSemicolonToken(semicolon);
         return SyntaxFactory.ReturnStatement(expression).WithSemicolonToken(semicolon);
     }
 

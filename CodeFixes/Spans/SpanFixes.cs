@@ -244,9 +244,7 @@ internal static class SpanFixes
         {
             var expressionBody = root.DescendantNodes().First(node => node.RawKind == plan.ExpressionBody.RawKind && node.Span == plan.ExpressionBody.Span);
             var enclosing = expressionBody is ArrowExpressionClauseSyntax arrow ? arrow.Expression : (ExpressionSyntax)((LambdaExpressionSyntax)expressionBody).Body;
-            var discards = plan.ExpressionBody is LambdaExpressionSyntax lambda
-                ? (model.GetTypeInfo(lambda).ConvertedType as INamedTypeSymbol)?.DelegateInvokeMethod?.ReturnsVoid == true
-                : model.GetDeclaredSymbol(plan.ExpressionBody.Parent!) is IMethodSymbol { ReturnsVoid: true };
+            var discards = ExpressionBodies.DiscardsValue(plan.ExpressionBody, model);
             var value = enclosing.ReplaceNode(inspection, call);
             StatementSyntax completion = discards ? ExpressionStatement(value) : ReturnStatement(value);
             return ConditionSiteRewrites.ReplaceExpressionBody(root, expressionBody,

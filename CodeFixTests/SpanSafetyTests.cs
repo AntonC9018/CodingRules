@@ -24,6 +24,8 @@ public sealed class SpanSafetyTests
     [InlineData("System.Func<string,int> field = delegate(string text) { return text.Trim().Length; };")]
     [InlineData("int value; void F(string text) => value = text.Trim().Length;")]
     [InlineData("int value; C() => value = \" a \".Trim().Length;")]
+    [InlineData("int value; async System.Threading.Tasks.Task F(string text) => value = text.Trim().Length;")]
+    [InlineData("int value; System.Func<string,System.Threading.Tasks.Task> F() => async text => value = text.Trim().Length;")]
     [InlineData("int F(string text) { switch(text) { default: return text.Trim().Length; } }")]
     [InlineData("int F(string text) { while(text.Trim().Length > 0) return 1; return 0; }")]
     [InlineData("bool F(string text) { try { return false; } catch(System.Exception e) when(e.Message.Trim() == \"a\") { return true; } }")]

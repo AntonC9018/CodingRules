@@ -42,7 +42,7 @@ internal static class OperationSiteRewrites
             var enclosing = plan.ExpressionBody is ArrowExpressionClauseSyntax arrow ? arrow.Expression
                 : (ExpressionSyntax)((LambdaExpressionSyntax)plan.ExpressionBody).Body;
             var value = enclosing.ReplaceNode(expression, call);
-            var completion = DiscardsExpressionBody(plan) ? (StatementSyntax)SyntaxFactory.ExpressionStatement(value)
+            var completion = ExpressionBodies.DiscardsValue(plan.ExpressionBody, plan.Model) ? (StatementSyntax)SyntaxFactory.ExpressionStatement(value)
                 : SyntaxFactory.ReturnStatement(value);
             return ConditionSiteRewrites.ReplaceExpressionBody(root, plan.ExpressionBody,
                 SyntaxFactory.Block(helper, completion).WithAdditionalAnnotations(Generated));
@@ -63,7 +63,7 @@ internal static class OperationSiteRewrites
         var returnType = plan.Model.GetTypeInfo(expression).ConvertedType;
         if (plan.ExpressionBody is not null)
             return ConditionSiteRewrites.ReplaceExpressionBody(root, plan.ExpressionBody,
-                evaluator.ReturnBody(expression, DiscardsExpressionBody(plan), returnType).WithAdditionalAnnotations(Generated));
+                evaluator.ReturnBody(expression, ExpressionBodies.DiscardsValue(plan.ExpressionBody, plan.Model), returnType).WithAdditionalAnnotations(Generated));
         if (plan.Statement is ReturnStatementSyntax)
             return ConditionSiteRewrites.ReplaceStatement(root, plan.Statement, evaluator.ReturnBody(expression, returnType: returnType).Statements.ToList());
         var statements = new List<StatementSyntax>();
@@ -72,8 +72,4 @@ internal static class OperationSiteRewrites
         statements.Add(changed);
         return ConditionSiteRewrites.ReplaceStatement(root, plan.Statement!, statements);
     }
-
-    private static bool DiscardsExpressionBody(OperationPlan plan) => plan.ExpressionBody is LambdaExpressionSyntax lambda
-        ? plan.Model.GetSymbolInfo(lambda).Symbol is IMethodSymbol { ReturnsVoid: true }
-        : plan.Model.GetDeclaredSymbol(plan.ExpressionBody!.Parent!) is IMethodSymbol { ReturnsVoid: true };
 }

@@ -14,6 +14,7 @@ public sealed class PipelineHostSafetyTests
     [InlineData("object P{get{return new[]{1}.Select(x=>F(x)+1);}}")]
     [InlineData("static object M(int[] xs){object Local()=>xs.Select(x=>F(x)+1);return Local();}")]
     [InlineData("static object M(int[] xs){Func<object> outer=()=>xs.Select(x=>F(x)+1);return outer();}")]
+    [InlineData("static async System.Threading.Tasks.Task M(int[] xs)=>xs.Select(x=>F(x)+1).ToArray();")]
     [InlineData("static object Value=new[]{1}.Select(x=>F(x)+1);")]
     [InlineData("object Value=new[]{1}.Select(x=>F(x)+1);")]
     [InlineData("object Value{get;}=new[]{1}.Select(x=>F(x)+1);")]

@@ -30,7 +30,7 @@ internal sealed class OperationFacts
             .FirstOrDefault(conditional => !IsNamedOrDirectReturn(conditional)
                 || HasComposedPipelineBranch(conditional, model));
         facts.Combined = nodes.Any(node => IsComputedInterpolation(node, model))
-            || nodes.Any(node => IsMutation(node) && IsConsumedMutation(node));
+            || nodes.Any(node => IsMutation(node) && IsConsumedMutation(node, model));
         if (expression.Parent is ArgumentSyntax argument && IsOrdinaryArgument(argument, model))
         {
             var allowed = SingleSimpleValue(argument, nodes, model);
@@ -297,11 +297,12 @@ internal sealed class OperationFacts
         || expression.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression
             or SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression;
 
-    private static bool IsConsumedMutation(ExpressionSyntax expression)
+    private static bool IsConsumedMutation(ExpressionSyntax expression, SemanticModel model)
     {
         var parent = UnwrapParent(expression).Parent;
         // Initializer members assign a value without forwarding the assignment's result.
         if (parent.IsKind(SyntaxKind.ObjectInitializerExpression) || parent.IsKind(SyntaxKind.WithInitializerExpression)) return false;
+        if (parent is LambdaExpressionSyntax lambda) return !ExpressionBodies.DiscardsValue(lambda, model);
         return parent is not ExpressionStatementSyntax and not ForStatementSyntax and not EqualsValueClauseSyntax
             and not ReturnStatementSyntax and not ArrowExpressionClauseSyntax
             && (parent is not AssignmentExpressionSyntax assignment || assignment.Right != UnwrapParent(expression));

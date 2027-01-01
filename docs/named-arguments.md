@@ -13,7 +13,7 @@ for a type are all one of these:
   `new float3(x, y, z)`;
 - one stem with numbers, as in `Math.Max(val1, val2)` and `Path.Combine(path1, path2)`. The number
   in a name such as `utf8` is part of its meaning when no other parameter has that stem;
-- the operand pair `lhs` and `rhs`, or `left` and `right`, as in `Vector3.Dot(lhs, rhs)`.
+- the operand pair `lhs, rhs` or `left, right`, in that order, as in `Vector3.Dot(lhs, rhs)`.
 
 A single informative name is enough to report them all, as in
 `Scale(float x, float y, float factor)` or `Frame(left, top, right, bottom)`. So are two kinds or

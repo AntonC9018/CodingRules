@@ -40,11 +40,8 @@ internal static class UninformativeParameterNames
     }
 
     // Next to another name, left and right can be sides of a rectangle or ends of a range.
-    private static bool AreOperandPair(IReadOnlyCollection<string> reported)
-    {
-        var names = new HashSet<string>(reported, StringComparer.Ordinal);
-        return OperandPairs.Any(names.SetEquals);
-    }
+    // In the order right, left the names tell the reader which operand comes first.
+    private static bool AreOperandPair(IReadOnlyCollection<string> reported) => OperandPairs.Any(reported.SequenceEqual);
 
     private static bool IsSingleLetter(string name) => name.Length == 1 && char.IsLetter(name[0]);
 

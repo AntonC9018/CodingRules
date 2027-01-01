@@ -79,7 +79,6 @@ public sealed class UninformativeParameterNameTests
     [InlineData("new Color(1f, 2f, 3f, 4f)")]
     [InlineData("Api.Cross(vector, vector)")]
     [InlineData("Api.Subtract(1f, 2f)")]
-    [InlineData("Api.SubtractFrom(1f, 2f)")]
     [InlineData("Api.Between(1f, 2f, factor: 3f)")]
     public async Task AcceptsUninformativeNamesOfOtherAssemblies(string call)
     {
@@ -104,6 +103,7 @@ public sealed class UninformativeParameterNameTests
     [InlineData("new Range", "(1, 2)", "(first: 1, last: 2)")]
     [InlineData("Api.Frame", "(1f, 2f, 3f, 4f)", "(left: 1f, top: 2f, right: 3f, bottom: 4f)")]
     [InlineData("Api.Between", "(1f, 2f, 3f)", "(left: 1f, right: 2f, factor: 3f)")]
+    [InlineData("Api.SubtractFrom", "(1f, 2f)", "(right: 1f, left: 2f)")]
     [InlineData("Api.Shift", "(1f, 2f)", "(left: 1f, amount: 2f)")]
     [InlineData("Api.Combine", "(1f, 2f)", "(lhs: 1f, right: 2f)")]
     public async Task NamesArgumentsWhenAnyNameIsInformative(string target, string arguments, string named)

@@ -6,11 +6,18 @@ namespace CodingRules;
 
 /// <summary>
 /// Parameter names that say no more than the position of the argument: single
-/// letters (<c>x, y</c>) and one stem with numbers (<c>val1, val2</c>).
+/// letters (<c>x, y</c>), one stem with numbers (<c>val1, val2</c>) and the two
+/// sides of an operation (<c>lhs, rhs</c>).
 /// </summary>
 internal static class UninformativeParameterNames
 {
     private static readonly char[] Digits = "0123456789".ToCharArray();
+
+    private static readonly string[][] OperandPairs =
+    {
+        new[] { "lhs", "rhs" },
+        new[] { "left", "right" },
+    };
 
     public static bool Cover(IReadOnlyCollection<string> reported, IReadOnlyCollection<string> allOfMethod)
     {
@@ -24,8 +31,17 @@ internal static class UninformativeParameterNames
             return true;
         }
 
+        if (AreOperandPair(reported))
+        {
+            return true;
+        }
+
         return false;
     }
+
+    // Next to another name, left and right can be sides of a rectangle or ends of a range.
+    private static bool AreOperandPair(IReadOnlyCollection<string> reported) =>
+        OperandPairs.Any(pair => reported.Count == pair.Length && pair.All(name => reported.Contains(name)));
 
     private static bool IsSingleLetter(string name) => name.Length == 1 && char.IsLetter(name[0]);
 

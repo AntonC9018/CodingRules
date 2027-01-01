@@ -22,7 +22,7 @@ CR0400 | Readability | Warning | Name structurally composed delegate projection 
 CR0402 | Readability | Warning | Make materializer key and element selectors explicit
 CR0403 | Readability | Warning | Expand compound predicates and compact nesting beyond two levels
 CR0404 | Readability | Warning | Name the inner stage of a chain lambda whose expression body contains another lambda (manual finding)
-CR0500 | Readability | Warning | Name arguments with ambiguous same-type roles, including ordinary and target-typed return construction; accept another assembly's single-letter or numbered parameter names
+CR0500 | Readability | Warning | Name arguments with ambiguous same-type roles, including ordinary and target-typed return construction; accept another assembly's single-letter, numbered or operand-pair parameter names
 CR0600 | Readability | Warning | Represent proven index-search absence in the return type (manual migration)
 CR0601 | Readability | Warning | Check a private helper's proven index-search sentinel before forwarding
 CR0700 | Readability | Warning | Use a span for transient text inspection

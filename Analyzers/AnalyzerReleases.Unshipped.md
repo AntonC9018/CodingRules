@@ -14,7 +14,7 @@ CR0203 | Readability | Warning | Separate producing, transforming and validating
 CR0204 | Readability | Warning | Linearize three or more alternatives that differ in one constant
 CR0205 | Readability | Warning | Remove else after a terminating return or throw branch
 CR0206 | Readability | Warning | Move multiline lambdas out of if conditions (manual finding)
-CR0300 | Readability | Warning | Name nested arguments; allow one simple call, chain, construction or interpolation
+CR0300 | Readability | Warning | Name nested arguments; allow calls, chains, constructions and interpolations of simple inputs
 CR0301 | Readability | Warning | Assign conditional values to named variables, including composed LINQ branches
 CR0302 | Readability | Warning | Separate consumed mutations and computed interpolation; arithmetic/bitwise composition isn't reported
 CR0303 | Readability | Warning | Name Boolean values assigned by exhaustive adjacent branches with a validated local-function extraction

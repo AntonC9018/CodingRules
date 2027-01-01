@@ -33,7 +33,7 @@ internal sealed class OperationFacts
             || nodes.Any(node => IsMutation(node) && IsConsumedMutation(node, model));
         if (expression.Parent is ArgumentSyntax argument && IsOrdinaryArgument(argument, model))
         {
-            var allowed = SingleSimpleValue(argument, nodes, model);
+            var allowed = SimpleValue(argument, nodes, model);
             facts.Nested = nodes.Any(node => !allowed.Contains(node)
                 && (IsProducer(node, model) || node is ConditionalExpressionSyntax));
         }
@@ -42,19 +42,13 @@ internal sealed class OperationFacts
     }
 
     /// <summary>
-    /// The work an argument may do inline: the only call, construction or
-    /// interpolation among its siblings, when every input it reads is simple.
+    /// The work an argument may do inline, whatever its siblings do: one call,
+    /// construction or interpolation, when every input it reads is simple.
     /// A call may continue a chain on one simple receiver; each link is allowed.
     /// </summary>
-    private static IReadOnlyCollection<SyntaxNode> SingleSimpleValue(ArgumentSyntax argument, ExpressionSyntax[] evaluated, SemanticModel model)
+    private static IReadOnlyCollection<SyntaxNode> SimpleValue(ArgumentSyntax argument, ExpressionSyntax[] evaluated, SemanticModel model)
     {
         var none = System.Array.Empty<SyntaxNode>();
-        if (argument.Parent is not ArgumentListSyntax arguments
-            || arguments.Arguments.Count(item => IsComposite(Parentheses.Unwrap(item.Expression), model)) != 1)
-        {
-            return none;
-        }
-
         var value = Parentheses.Unwrap(argument.Expression);
         if (value is BaseObjectCreationExpressionSyntax creation && model.GetOperation(creation) is IObjectCreationOperation)
         {
@@ -80,10 +74,6 @@ internal sealed class OperationFacts
 
     private static bool IsSimpleInterpolation(InterpolatedStringExpressionSyntax interpolation, SemanticModel model) =>
         interpolation.Contents.OfType<InterpolationSyntax>().All(hole => IsSimpleInput(hole.Expression, model));
-
-    private static bool IsComposite(ExpressionSyntax value, SemanticModel model) =>
-        value is BaseObjectCreationExpressionSyntax creation && model.GetOperation(creation) is IObjectCreationOperation
-        || EvaluationNodes(value).OfType<ExpressionSyntax>().Any(node => IsProducer(node, model));
 
     // A call whose arguments are simple inputs, on a simple receiver or on another such call.
     private static bool IsSimpleChain(InvocationExpressionSyntax call, List<SyntaxNode> chain, SemanticModel model)

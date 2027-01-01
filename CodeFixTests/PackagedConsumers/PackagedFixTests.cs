@@ -43,9 +43,9 @@ public sealed class PackagedFixTests
 
                 public static class Api
                 {
-                    public static bool Compare(int left, int right) => left == right;
-                    public static bool Same(int left, int right) => left == right;
-                    public static bool Other(int left, int right) => left == right;
+                    public static bool Compare(int value, int limit) => value == limit;
+                    public static bool Same(int value, int limit) => value == limit;
+                    public static bool Other(int value, int limit) => value == limit;
                 }
                 """)
             .WithOnlyRules(NamedArgumentAnalyzer.Rule)

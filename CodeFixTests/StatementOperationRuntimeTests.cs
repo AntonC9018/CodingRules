@@ -11,7 +11,7 @@ public sealed class StatementOperationRuntimeTests
     [InlineData(false, true)]
     public async Task ReceiverAndEarlierConversionPrecedeTheSelectedProducer(bool receiverThrows, bool conversionThrows)
     {
-        var nested = TestSpan.Create("Produce(2)");
+        var nested = TestSpan.Create("Produce(Produce(2))");
         var source = $$"""
             using System;
             using System.Collections.Generic;
@@ -49,7 +49,7 @@ public sealed class StatementOperationRuntimeTests
             ? "receiver,throw"
             : conversionThrows
                 ? "receiver,convert,throw"
-                : "receiver,convert,produce,later,use";
+                : "receiver,convert,produce,produce,later,use";
 
         await AssertRuntime(source, expected, nested);
     }

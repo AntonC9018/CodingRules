@@ -2,7 +2,7 @@ using Xunit;
 
 namespace CodingRules;
 
-public sealed class SingleConstructionArgumentTests
+public sealed class ConstructionArgumentTests
 {
     [Theory]
     [InlineData("Use(new Item(1, [2, 3]))")]
@@ -11,7 +11,11 @@ public sealed class SingleConstructionArgumentTests
     [InlineData("Use(item: new(1, [2, 3]))")]
     [InlineData("Use(item: new Item(1, [2, 3]), extra: 4)")]
     [InlineData("Use(item: new(1, [2, 3]), extra: 4)")]
-    public async Task OneDirectConstructionArgumentAllowsOtherSimpleAndCollectionArguments(string expression)
+    [InlineData("Use(new Item(1, [2]), new Item(2, [3]))")]
+    [InlineData("UseMany(new Item(1, [2]), new Item(2, [3]))")]
+    [InlineData("Use(first: new(1, [2]), second: new(2, [3]))")]
+    [InlineData("Use(new Item(1, [2]), Get(3))")]
+    public async Task DirectConstructionArgumentsAllowSimpleAndCollectionInputs(string expression)
     {
         await Analyzers.For<StatementOperationAnalyzer>(Projects.Preview)
             .WithSource(Source(expression))
@@ -19,13 +23,13 @@ public sealed class SingleConstructionArgumentTests
     }
 
     [Theory]
-    [InlineData("Use(new Item(1, [2]), new Item(2, [3]))", "CR0300,CR0300", true)]
-    [InlineData("UseMany(new Item(1, [2]), new Item(2, [3]))", "CR0300,CR0300", false)]
-    [InlineData("Use(first: new(1, [2]), second: new(2, [3]))", "CR0300,CR0300", true)]
+    [InlineData("Use(new Item(Get(1), [2]), new Item(2, [3]))", "CR0300", true)]
+    [InlineData("UseMany(new Item(Get(1), [2]), new Item(Get(2), [3]))", "CR0300,CR0300", false)]
+    [InlineData("Use(first: new(Get(1), [2]), second: new(Get(2), [3]))", "CR0300,CR0300", true)]
     [InlineData("Use(new Pair(new Item(1, [2]), new Item(2, [3])))", "CR0300", true)]
     [InlineData("Use(new Item(Get(1), [2]))", "CR0300", true)]
     [InlineData("Use(new Item(flag ? 1 : 2, [3]))", "CR0301", true)]
-    [InlineData("Use(new Item(1, [2]), Get(3))", "CR0300,CR0300", true)]
+    [InlineData("Use(new Item(1, [2]), Get(Get(3)))", "CR0300", true)]
     public async Task RemainingComputationsHaveBehaviorPreservingSavedFixes(string expression, string expectedIds, bool canExpand)
     {
         var expected = expectedIds.Split(',');

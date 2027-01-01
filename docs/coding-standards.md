@@ -23,8 +23,8 @@ formulas, extracted conditions and comments.
 ## Statements and conditions
 
 - Do one conceptual operation per statement: calculate, convert, look up, validate, format and join
-  before the call that uses the result. One argument per call may do simple work inline, such as
-  `Assert.Empty(Directory.GetFiles(path))`, if the arguments inside it are plain values, arithmetic
+  before the call that uses the result. An argument may do simple work inline, such as
+  `Assert.Equal(Parse(text), new Item(1))`, if the arguments inside it are plain values, arithmetic
   or lambdas.
 - Join at most three simple operands with `&&` or `||`. Extract a longer condition, or one with side
   effects.

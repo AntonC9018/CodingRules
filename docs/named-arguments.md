@@ -12,11 +12,12 @@ for a type are all one of these:
 - single letters, as in `math.dot(x, y)`, `Mathf.Max(a, b)`, `math.sincos(x, out s, out c)` and
   `new float3(x, y, z)`;
 - one stem with numbers, as in `Math.Max(val1, val2)` and `Path.Combine(path1, path2)`. The number
-  in a name such as `utf8` is part of its meaning when no other parameter has that stem.
+  in a name such as `utf8` is part of its meaning when no other parameter has that stem;
+- the operand pair `lhs, rhs` or `left, right`, in that order, as in `Vector3.Dot(lhs, rhs)`.
 
 A single informative name is enough to report them all, as in
-`Scale(float x, float y, float factor)`. So are two kinds or stems together, as in
-`Length(x1, y1, x2, y2)`.
+`Scale(float x, float y, float factor)` or `Frame(left, top, right, bottom)`. So are two kinds or
+stems together, as in `Length(x1, y1, x2, y2)`.
 
 A project that you reference counts as another assembly. In the same project, `x` and `y` are still
 reported: rename the parameters or allow positional arguments.

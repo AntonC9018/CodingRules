@@ -47,6 +47,13 @@ public sealed class UninformativeParameterNameTests
             public static int Join(int path1, int root, int path2 = 0) => path1 + root + path2;
             public static float Add(this float val1, float val2, float factor) => val1 + val2 + factor;
             public static float Mix(int firstStep, int lastStep, float a, float b) => a + b;
+            public static float Cross(Vector lhs, Vector rhs) => 0;
+            public static float Subtract(float left, float right) => left - right;
+            public static float SubtractFrom(float right, float left) => left - right;
+            public static float Frame(float left, float top, float right, float bottom) => left + top + right + bottom;
+            public static float Between(float left, float right, float factor) => left + right + factor;
+            public static float Shift(float left, float amount) => left + amount;
+            public static float Combine(float lhs, float right) => lhs + right;
             public static float Blend(float a, float b, int firstStep, int lastStep) => a + b;
         }
         """;
@@ -70,6 +77,9 @@ public sealed class UninformativeParameterNameTests
     [InlineData("new Vector(1f, 2f, 3f)")]
     [InlineData("new Vector(1f, 2f, 3f, 4f)")]
     [InlineData("new Color(1f, 2f, 3f, 4f)")]
+    [InlineData("Api.Cross(vector, vector)")]
+    [InlineData("Api.Subtract(1f, 2f)")]
+    [InlineData("Api.Between(1f, 2f, factor: 3f)")]
     public async Task AcceptsUninformativeNamesOfOtherAssemblies(string call)
     {
         foreach (var project in await ConsumerProjects())
@@ -91,6 +101,11 @@ public sealed class UninformativeParameterNameTests
     [InlineData("Api.Decode", "(1, offset: 2)", "(utf8: 1, offset: 2)")]
     [InlineData("Api.Blend", "(1f, 2f, 3, 4)", "(1f, 2f, firstStep: 3, lastStep: 4)")]
     [InlineData("new Range", "(1, 2)", "(first: 1, last: 2)")]
+    [InlineData("Api.Frame", "(1f, 2f, 3f, 4f)", "(left: 1f, top: 2f, right: 3f, bottom: 4f)")]
+    [InlineData("Api.Between", "(1f, 2f, 3f)", "(left: 1f, right: 2f, factor: 3f)")]
+    [InlineData("Api.SubtractFrom", "(1f, 2f)", "(right: 1f, left: 2f)")]
+    [InlineData("Api.Shift", "(1f, 2f)", "(left: 1f, amount: 2f)")]
+    [InlineData("Api.Combine", "(1f, 2f)", "(lhs: 1f, right: 2f)")]
     public async Task NamesArgumentsWhenAnyNameIsInformative(string target, string arguments, string named)
     {
         foreach (var project in await ConsumerProjects())
@@ -118,6 +133,8 @@ public sealed class UninformativeParameterNameTests
     [Theory]
     [InlineData("static float Dot(float x, float y) => x + y;", "Dot", "(1f, 2f)", "(x: 1f, y: 2f)")]
     [InlineData("static float Larger(float val1, float val2) => val1 + val2;", "Larger", "(1f, 2f)", "(val1: 1f, val2: 2f)")]
+    [InlineData("static float Dot(float lhs, float rhs) => lhs * rhs;", "Dot", "(1f, 2f)", "(lhs: 1f, rhs: 2f)")]
+    [InlineData("static float Subtract(float left, float right) => left - right;", "Subtract", "(1f, 2f)", "(left: 1f, right: 2f)")]
     [InlineData("static void SinCos(float x, out float s, out float c) { s = x; c = x; }", "SinCos", "(1f, out _, out _)", "(x: 1f, s: out _, c: out _)")]
     [InlineData("class Vector { public Vector(float x, float y) { } }", "new Vector", "(1f, 2f)", "(x: 1f, y: 2f)")]
     [InlineData("delegate float Operation(float a, float b); static Operation operation = null!;", "operation", "(1f, 2f)", "(a: 1f, b: 2f)")]
